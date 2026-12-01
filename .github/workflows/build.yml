@@ -14,6 +14,8 @@ on:
         default: all
   push:
     tags: ['v*']
+    # release ブランチへ push しても公開する（ユーザー了承済み：ブラウザを使わずに出せるように）
+    branches: [release]
 
 permissions:
   contents: write
