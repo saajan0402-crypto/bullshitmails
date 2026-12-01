@@ -14,49 +14,44 @@ module.exports = async (win, app) => {
     const js = code => win.webContents.executeJavaScript(`(() => { ${code}; return true; })()`);
     const val = code => win.webContents.executeJavaScript(code);
     await sleep(4500);
-    await shot('1-inbox');
 
-    // 仕切りをドラッグ
-    await js(`const s = document.querySelectorAll('.splitter')[1]; const r = s.getBoundingClientRect();
-      const o = { bubbles: true, clientX: r.left + 8, clientY: 300, pointerId: 1 };
-      s.dispatchEvent(new PointerEvent('pointerdown', o));
-      s.dispatchEvent(new PointerEvent('pointermove', Object.assign({}, o, { clientX: r.left + 80 })));
-      s.dispatchEvent(new PointerEvent('pointerup', Object.assign({}, o, { clientX: r.left + 80 })))`);
-    await sleep(300);
-    log('list width: ' + await val(`document.querySelector('.list').getBoundingClientRect().width`));
-
-    // Gmail タブでツリー表示、フォルダを右クリック
+    // Gmail タブ、メールを開く（ライト）
     await js(`[...document.querySelectorAll('.tab')].find(t => t.textContent.includes('Gmail')).click()`);
-    await sleep(2500);
-    await js(`const row = [...document.querySelectorAll('.tree-row')].find(r => r.textContent.includes('A社'));
-      const b = row.getBoundingClientRect();
-      row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: b.left + 60, clientY: b.top + 18 }))`);
-    await sleep(500);
-    await shot('2-folder-menu');
-    await js(`[...document.querySelectorAll('.ctx button')].find(b => b.textContent.includes('削除')).click()`);
-    await sleep(500);
-    await shot('3-folder-dialog');
-    await js(`[...document.querySelectorAll('.dialog button')].find(b => b.textContent === 'キャンセル').click()`);
-    await sleep(300);
+    await sleep(2000);
+    await js(`[...document.querySelectorAll('.item')].find(i => i.textContent.includes('請求')).click()`);
+    await sleep(1800);
+    await shot('1-light');
 
-    // タブを右クリック
-    await js(`const t = document.querySelectorAll('.tab')[0]; const b = t.getBoundingClientRect();
-      t.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: b.left + 20, clientY: b.bottom + 4 }))`);
-    await sleep(400);
-    await shot('4-tab-menu');
-    await js(`[...document.querySelectorAll('.ctx button')].find(b => b.textContent.includes('既読')).click()`);
+    // ナイトモード
+    await js(`document.querySelector('.theme-switch button[aria-label="ナイトモード"]').click()`);
+    await sleep(800);
+    log('theme attr: ' + await val(`document.documentElement.dataset.theme`));
+    await shot('2-dark');
+    await js(`[...document.querySelectorAll('.item')].find(i => i.textContent.includes('打ち合わせ')).click()`);
     await sleep(1500);
-    await shot('5-after-read');
+    await shot('3-dark-text');
 
-    // 本文読み込み中のブルドッグ（BSM_SLOW で遅延させる）
-    await js(`document.querySelectorAll('.tab')[0].click()`);
-    await sleep(1200);
-    await js(`document.querySelectorAll('.item')[1].click()`);
-    await sleep(900);
-    log('loader in DOM: ' + await val(`JSON.stringify(document.querySelector('.reader-loading').getBoundingClientRect()) + getComputedStyle(document.querySelector('.bulldog')).display + document.querySelector('.reader-loading').innerText`) + ' / detail text: ' + await val(`(document.querySelector('.reader')||{}).innerText.slice(0,80)`));
-    await shot('6-loading');
-    await sleep(Number(process.env.BSM_SLOW || 0) + 800);
-    await shot('7-reading');
+    // ドラッグ＆ドロップ：「保管」を「クライアント」の中へ
+    await js(`
+      const rows = [...document.querySelectorAll('.tree-row')];
+      const src = rows.find(r => r.querySelector('.tree-label')?.textContent === '保管');
+      const dst = rows.find(r => r.querySelector('.tree-label')?.textContent === 'クライアント');
+      window.__dt = new DataTransfer();
+      src.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: window.__dt }));
+      window.__dst = dst`);
+    await sleep(200);
+    await js(`window.__dst = [...document.querySelectorAll('.tree-row')].find(r => r.querySelector('.tree-label')?.textContent === 'クライアント');
+      window.__dst.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: window.__dt }))`);
+    await sleep(300);
+    await shot('4-dragging');
+    await js(`const d = [...document.querySelectorAll('.tree-row')].find(r => r.querySelector('.tree-label')?.textContent === 'クライアント');
+      d.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: window.__dt }))`);
+    await sleep(2500);
+    await shot('5-after-move');
+    log('tree: ' + await val(`[...document.querySelectorAll('.tree-row')].map(r => r.style.paddingLeft + ':' + r.innerText.trim()).join(' | ')`));
+    await js(`document.querySelector('.theme-switch button[aria-label^="自動"]').click()`);
+    await sleep(500);
+    log('auto theme attr: ' + await val(`document.documentElement.dataset.theme`));
   } catch (e) {
     log('error ' + (e && e.stack || e));
   }

@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, Notification, Tray, Menu, nativeImage, safeStorage, shell, dialog, clipboard, powerMonitor } = require('electron');
+const { app, BrowserWindow, ipcMain, Notification, Tray, Menu, nativeImage, safeStorage, shell, dialog, clipboard, powerMonitor, nativeTheme } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { Store } = require('./core/store');
@@ -79,7 +79,7 @@ function createWindow() {
     height: 860,
     minWidth: 980,
     minHeight: 640,
-    backgroundColor: '#F6F6F3',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#111214' : '#F6F6F3',
     title: 'BullShitMails',
     icon: path.join(ASSETS, 'icon.png'),
     autoHideMenuBar: true,
@@ -211,6 +211,10 @@ function registerIpc() {
     const n = await manager.deleteFolder(accountId, mailbox, mode);
     return { count: n, rules: store.listRules() };
   });
+  handle('folder:move', async (accountId, path, parent) => {
+    const r = await manager.moveFolder(accountId, path, parent);
+    return { ...r, rules: store.listRules() };
+  });
   handle('mail:createFolder', async (accountId, name) => { const c = manager.conn(accountId); await c.ensureFolder(name); return c.mailboxes; });
 
   handle('dialog:pickFiles', async () => {
@@ -233,6 +237,7 @@ function registerIpc() {
 
   handle('settings:set', patch => {
     const s = store.setSettings(patch);
+    if ('theme' in patch) nativeTheme.themeSource = patch.theme === 'dark' || patch.theme === 'light' ? patch.theme : 'system';
     if ('launchAtLogin' in patch) app.setLoginItemSettings({ openAtLogin: !!patch.launchAtLogin, args: ['--hidden'] });
     return s;
   });
@@ -245,6 +250,8 @@ app.on('second-instance', showWindow);
 app.whenReady().then(() => {
   store = new Store(app.getPath('userData'), cryptoAdapter());
   manager = new MailManager(store);
+  const th = store.getSettings().theme;
+  nativeTheme.themeSource = th === 'dark' || th === 'light' ? th : 'system';
   manager.on('status', s => send('status', s));
   manager.on('mailbox', d => send('mailbox', d));
   manager.on('mailboxes', d => send('mailboxes', d));

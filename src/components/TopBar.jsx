@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { IconRefresh, IconSearch, IconSettings, IconX } from './Icons.jsx';
+import { IconRefresh, IconSearch, IconSettings, IconX, IconSun, IconMoon, IconAuto } from './Icons.jsx';
 import { sinceText } from '../util.js';
 
 function overallStatus(accounts, statuses) {
@@ -11,7 +11,7 @@ function overallStatus(accounts, statuses) {
   return { tone: 'ok', text: `リアルタイム受信中${last ? '・' + sinceText(last) : ''}` };
 }
 
-export default function TopBar({ accounts, statuses, view, unseenTotal, onTab, refreshing, onRefresh, search, onSearch, onSettings, onTabContext }) {
+export default function TopBar({ accounts, statuses, view, unseenTotal, onTab, refreshing, onRefresh, search, onSearch, onSettings, onTabContext, theme, onTheme }) {
   const [q, setQ] = useState(search.q);
   useEffect(() => { setQ(search.q); }, [search.q]);
   const st = overallStatus(accounts, statuses);
@@ -55,12 +55,17 @@ export default function TopBar({ accounts, statuses, view, unseenTotal, onTab, r
 
       {accounts.length > 0 && (
         <span className="status-line" title={st.text}>
-          <span className="dot" style={{ width: 7, height: 7, background: color }} />{st.text}
+          <span className="dot" style={{ width: 7, height: 7, background: color }} /><span className="txt">{st.text}</span>
         </span>
       )}
       <button className={'btn-refresh' + (refreshing ? ' spinning' : '')} onClick={onRefresh} disabled={accounts.length === 0} title="今すぐサーバーに確認（F5）">
         <IconRefresh size={17} />受信を確認
       </button>
+      <div className="theme-switch" role="radiogroup" aria-label="表示モード">
+        {[['light', 'ライトモード', <IconSun size={17} />], ['dark', 'ナイトモード', <IconMoon size={17} />], ['system', '自動（Windowsの設定に合わせる）', <IconAuto size={17} />]].map(([k, l, icon]) => (
+          <button key={k} role="radio" aria-checked={theme === k} aria-label={l} title={l} className={theme === k ? 'on' : ''} onClick={() => onTheme(k)}>{icon}</button>
+        ))}
+      </div>
       <button className="icon-btn" aria-label="設定" onClick={onSettings}><IconSettings size={20} /></button>
     </header>
   );

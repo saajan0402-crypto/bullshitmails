@@ -84,6 +84,24 @@ const build = o => new MailComposer(o).compile().build();
   try { await mgr.deleteFolder(acc.id, '取引先', 'folder'); } catch (e) { err = e.message; }
   ok(err && err.includes('中にフォルダ'), `子フォルダがある親は削除しない（${err}）`);
 
+  // ドラッグ＆ドロップでの親子変更
+  await inj.mailboxCreate('請求').catch(() => {});
+  await inj.append('請求', await build({ from: 'b@example.com', to: 'me@test.local', subject: '請求メール', text: 'x' }));
+  await c.refreshMailboxes();
+  store.upsertRule({ id: 'r2', enabled: true, match: 'all', accountIds: [], conditions: [{ field: 'from', value: 'b@example.com' }], folder: '請求' });
+  const mv = await mgr.moveFolder(acc.id, '請求', '取引先/A社');
+  let names = (await inj.list()).map(m => m.path);
+  ok(mv.to === '取引先/A社/請求' && names.includes('取引先/A社/請求') && !names.includes('請求'), `フォルダを別の親の下へ移動（${mv.to}）`);
+  ok(store.listRules().find(r => r.id === 'r2').folder === '取引先/A社/請求', '振り分けルールの移動先も追従');
+  ok((await inj.status('取引先/A社/請求', { messages: true })).messages === 1, '中のメールもそのまま');
+  await mgr.moveFolder(acc.id, '取引先', null).catch(() => {});
+  const mv2 = await mgr.moveFolder(acc.id, '取引先/A社', null);
+  names = (await inj.list()).map(m => m.path);
+  ok(mv2.to === 'A社' && names.includes('A社/請求') && store.listRules().find(r => r.id === 'r2').folder === 'A社/請求', '最上位へ移動（子フォルダとルールも一緒に）');
+  let e2 = null;
+  try { await mgr.moveFolder(acc.id, 'A社', 'A社/請求'); } catch (e) { e2 = e.message; }
+  ok(e2 && e2.includes('自分の中'), '自分の子の中へは移動しない');
+
   await mgr.stopAll(); await inj.logout();
   console.log(process.exitCode ? '\nFAILED' : '\nALL PASSED');
   process.exit();

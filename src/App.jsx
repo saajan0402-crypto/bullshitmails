@@ -57,6 +57,16 @@ export default function App() {
   const [, setTick] = useState(0);
   const [widths, setWidths] = useState(loadWidths);
   const [update, setUpdate] = useState({ state: 'idle' });
+  const [sysDark, setSysDark] = useState(() => window.matchMedia('(prefers-color-scheme: dark)').matches);
+  useEffect(() => {
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const f = () => setSysDark(mq.matches);
+    mq.addEventListener('change', f);
+    return () => mq.removeEventListener('change', f);
+  }, []);
+  const theme = settings.theme || 'system';
+  const effectiveTheme = theme === 'system' ? (sysDark ? 'dark' : 'light') : theme;
+  useEffect(() => { document.documentElement.dataset.theme = effectiveTheme; }, [effectiveTheme]);
   const winW = useWindowWidth();
   useEffect(() => { try { localStorage.setItem('bsm.widths', JSON.stringify(widths)); } catch (e) { /* noop */ } }, [widths]);
 
@@ -239,6 +249,15 @@ export default function App() {
       const label = tab === 'all' ? 'すべての受信トレイ' : `${(a && (a.label || a.email)) || ''} の受信トレイ`;
       setMenu({ x: e.clientX, y: e.clientY, title: label, items: [{ label: 'すべて既読にする', icon: <IconMail size={15} />, onClick: () => actRef.current.markAllRead(tab, INBOX, label) }] });
     },
+    async moveFolder(path, parent) {
+      try {
+        const res = await api.moveFolder(view.tab, path, parent);
+        setRules(res.rules);
+        await Promise.all(accounts.map(a => api.mailboxes(a.id).then(mbs => setMailboxes(p => ({ ...p, [a.id]: mbs }))).catch(() => {})));
+        if (res.from && viewRef.current.mailbox === res.from) setView(v => ({ ...v, mailbox: res.to }));
+        showToast(parent ? `「${folderDisplay(path).split(/[/.]/).pop()}」を「${folderDisplay(parent)}」の中へ移動しました` : `「${folderDisplay(path).split(/[/.]/).pop()}」を一番上の階層へ移動しました`);
+      } catch (e) { showToast(`移動できませんでした：${e.message}`); }
+    },
     async copy(text) { await api.copy(String(text).replace(/\s/g, '')); showToast(<span>認証コード <b>{text}</b> をコピーしました</span>); },
     makeRule(m) { setRuleDialog({ seed: m }); },
     editRule(rule) { setRuleDialog({ rule }); },
@@ -311,6 +330,8 @@ export default function App() {
         search={search} onSearch={act.runSearch}
         onSettings={() => setSettingsOpen('accounts')}
         onTabContext={act.tabMenu}
+        theme={theme}
+        onTheme={async t => { setSettings(x => ({ ...x, theme: t })); setSettings(await api.setSettings({ theme: t })); }}
       />
       {update.state === 'ready' && (
         <div className="update-bar" role="status">
@@ -334,6 +355,7 @@ export default function App() {
             onCompose={() => act.compose()}
             onNewRule={() => setRuleDialog({ seed: null })}
             onFolderContext={(e, info) => { setCtx(null); act.folderMenu(e, { accountId: view.tab, ...info }); }}
+            onMoveFolder={act.moveFolder}
             width={sideW}
           />
           <Splitter label="フォルダ列の幅" value={sideW} min={160} max={sideMax}

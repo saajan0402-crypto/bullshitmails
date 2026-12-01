@@ -10,7 +10,7 @@ function buildDoc(html, allowImages) {
   return `<!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:${remote}; style-src 'unsafe-inline'${remote}; font-src data:${remote}; media-src 'none'; form-action 'none'">
 <base target="_blank">
-<style>html,body{margin:0;padding:0}body{font-family:Inter,'Noto Sans JP','Yu Gothic UI','Meiryo UI',sans-serif;font-size:15px;line-height:1.75;color:#2A2F35;word-break:break-word;overflow-wrap:anywhere}img{max-width:100%;height:auto}table{max-width:100%}a{color:#16181B}blockquote{margin:0 0 0 8px;padding-left:12px;border-left:2px solid #E4E4DE;color:#5C636B}pre{white-space:pre-wrap}</style>
+<style>html,body{margin:0;padding:0;background:#FFFFFF}body{font-family:Inter,'Noto Sans JP','Yu Gothic UI','Meiryo UI',sans-serif;font-size:15px;line-height:1.75;color:#2A2F35;word-break:break-word;overflow-wrap:anywhere}img{max-width:100%;height:auto}table{max-width:100%}a{color:#16181B}blockquote{margin:0 0 0 8px;padding-left:12px;border-left:2px solid #E4E4DE;color:#5C636B}pre{white-space:pre-wrap}</style>
 </head><body>${html}</body></html>`;
 }
 
@@ -46,7 +46,7 @@ function TextBody({ text }) {
   return (
     <div className="body-text">
       {parts.map((p, i) => (/^https?:\/\//.test(p)
-        ? <a key={i} href={p} target="_blank" rel="noreferrer" style={{ color: 'var(--ink)' }}>{p}</a>
+        ? <a key={i} href={p} target="_blank" rel="noreferrer" style={{ color: '#16181B' }}>{p}</a>
         : <React.Fragment key={i}>{p}</React.Fragment>))}
     </div>
   );
@@ -121,7 +121,7 @@ export default function Reader({ message, detail, error, account, settings, onRe
       {d && hasRemote && !allowImages && (
         <div className="img-banner">外部の画像は止めています（追跡防止）。<button onClick={() => setAllowImages(true)}>このメールの画像を表示</button></div>
       )}
-      {d && (d.html ? <HtmlBody html={d.html} allowImages={allowImages} /> : <TextBody text={d.text} />)}
+      {d && <div className="mail-paper">{d.html ? <HtmlBody html={d.html} allowImages={allowImages} /> : <TextBody text={d.text} />}</div>}
     </article>
   );
 }

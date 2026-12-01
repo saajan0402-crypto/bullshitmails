@@ -160,6 +160,30 @@ class MailManager extends EventEmitter {
     return n;
   }
 
+  /** フォルダを別の親の下へ（parent=null で最上位へ）。振り分けルールの移動先も書き換える */
+  async moveFolder(accountId, path, parent) {
+    const renamed = [];
+    const errors = [];
+    for (const c of this.targets(accountId)) {
+      if (!c.mailboxes.some(m => m.path === path)) continue;
+      if (parent && !c.mailboxes.some(m => m.path === parent)) continue;
+      const mb = c.mailboxes.find(m => m.path === path);
+      const d = mb.delimiter || '/';
+      if (parent && (parent === path || parent.startsWith(path + d))) { errors.push('フォルダを自分の中には移動できません'); continue; }
+      const to = c.pathUnder(path, parent);
+      try { await c.renameFolder(path, to); renamed.push({ from: path, to, d }); } catch (e) { errors.push(e.message); }
+    }
+    if (renamed.length === 0 && errors.length) throw new Error(errors[0]);
+    const { from, to, d } = renamed[0] || {};
+    if (from) {
+      for (const r of this.store.listRules()) {
+        if (r.folder === from) this.store.upsertRule({ ...r, folder: to });
+        else if (r.folder.startsWith(from + d)) this.store.upsertRule({ ...r, folder: to + r.folder.slice(from.length) });
+      }
+    }
+    return { from, to };
+  }
+
   // ---- ルール ----
   async saveRule(rule, { applyExisting } = {}) {
     const r = { enabled: true, match: 'all', accountIds: [], markRead: false, ...rule, id: rule.id || crypto.randomUUID() };

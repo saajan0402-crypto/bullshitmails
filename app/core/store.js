@@ -7,6 +7,7 @@ const path = require('path');
 const DEFAULT_SETTINGS = {
   notifications: true,
   showPreview: false,
+  theme: 'system',
   autoCopyOtp: true,
   loadRemoteImages: false,
   minimizeToTray: true,

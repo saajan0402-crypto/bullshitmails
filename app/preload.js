@@ -32,6 +32,7 @@ contextBridge.exposeInMainWorld('bsm', {
   prefetch: (accountId, mailbox, uids) => call('mail:prefetch', accountId, mailbox, uids),
   markAllRead: (accountId, mailbox) => call('mail:markAllRead', accountId, mailbox),
   deleteFolder: (accountId, mailbox, mode) => call('folder:delete', accountId, mailbox, mode),
+  moveFolder: (accountId, path, parent) => call('folder:move', accountId, path, parent),
   pickFiles: () => call('dialog:pickFiles'),
   saveAttachment: (accountId, mailbox, uid, index) => call('attachment:save', accountId, mailbox, uid, index),
   saveRule: (rule, opts) => call('rule:save', rule, opts),

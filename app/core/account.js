@@ -636,6 +636,35 @@ class AccountConnection extends EventEmitter {
     return moved;
   }
 
+  /** フォルダの場所を変える（親を変更）。子フォルダもサーバー側で一緒に移動する */
+  async renameFolder(oldPath, newPath) {
+    if (oldPath === newPath) return;
+    if (this.mailboxes.length === 0) await this.refreshMailboxes().catch(() => {});
+    const mb = this.mailboxes.find(m => m.path === oldPath);
+    if (!mb) throw new Error('フォルダが見つかりません');
+    if (oldPath === INBOX || mb.specialUse) throw new Error('このフォルダは移動できません');
+    if (this.mailboxes.some(m => m.path === newPath)) throw new Error('移動先に同じ名前のフォルダがあります');
+    const d = mb.delimiter || '/';
+    for (const c of [this.reader, this.worker]) {
+      const cur = c && c.usable && c.mailbox && c.mailbox.path;
+      if (cur && (cur === oldPath || cur.startsWith(oldPath + d))) { try { await c.mailboxClose(); } catch (e) { /* noop */ } }
+    }
+    const c = await this.getWorker();
+    await c.mailboxRename(oldPath, newPath);
+    for (const [k, v] of this.bodyCache) if (v.mailbox === oldPath || v.mailbox.startsWith(oldPath + d)) this.bodyCache.delete(k);
+    await this.refreshMailboxes().catch(() => {});
+  }
+
+  /** 親フォルダ（null なら最上位）の下に置いたときの新しいパスを計算する */
+  pathUnder(oldPath, parentPath) {
+    const mb = this.mailboxes.find(m => m.path === oldPath);
+    const d = (mb && mb.delimiter) || '/';
+    const leaf = oldPath.split(d).pop();
+    if (parentPath) return parentPath + d + leaf;
+    // Xserver・お名前.com 型（INBOX.xxx）のサーバーは最上位も INBOX の下
+    return oldPath.startsWith(INBOX + d) ? INBOX + d + leaf : leaf;
+  }
+
   // ---------- ルール ----------
   async findExistingMatches(rule) {
     const query = toImapSearch(rule);
