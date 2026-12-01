@@ -26,8 +26,10 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.v.outputs.tag }}
+      has_exe: ${{ steps.assets.outputs.has_exe }}
+      has_apk: ${{ steps.assets.outputs.has_apk }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - id: v
         run: echo "tag=v$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
       - name: Create the GitHub release
@@ -40,14 +42,23 @@ jobs:
           - Windows：BullShitJobs-Setup-*.exe（インストール後は自動更新）
           - Android：BullShitJobs-*.apk（スマホのブラウザでダウンロードしてインストール）"
           fi
+      # すでに公開済みのファイルは作り直さない（失敗した方だけ作り直せるように）
+      - id: assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          V: ${{ steps.v.outputs.tag }}
+        run: |
+          NAMES=$(gh release view "$V" --json assets -q '.assets[].name' || true)
+          echo "has_exe=$(echo "$NAMES" | grep -q '\.exe$' && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "has_apk=$(echo "$NAMES" | grep -q '\.apk$' && echo true || echo false)" >> "$GITHUB_OUTPUT"
 
   windows:
     needs: release
-    if: ${{ github.event_name != 'workflow_dispatch' || inputs.target != 'android' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.target == 'windows' || (inputs.target != 'android' && needs.release.outputs.has_exe != 'true') }}
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
@@ -67,19 +78,18 @@ jobs:
 
   android:
     needs: release
-    if: ${{ github.event_name != 'workflow_dispatch' || inputs.target != 'windows' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.target == 'android' || (inputs.target != 'windows' && needs.release.outputs.has_apk != 'true') }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 24
           cache: npm
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 21
-      - uses: android-actions/setup-android@v3
       - run: npm ci
         env:
           CAPACITOR_NODEJS_SKIP_DOWNLOAD: '1'
