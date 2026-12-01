@@ -1,0 +1,82 @@
+{
+  "name": "bullshitmails",
+  "productName": "BullShitMails",
+  "version": "0.1.0",
+  "description": "No BS mail client",
+  "main": "app/main.js",
+  "author": "pandy",
+  "license": "UNLICENSED",
+  "private": true,
+  "scripts": {
+    "dev": "vite build && electron .",
+    "build:renderer": "vite build",
+    "dist:win": "vite build && electron-builder --win --x64 --publish never",
+    "test": "node test/core.test.js"
+  },
+  "dependencies": {
+    "encoding-japanese": "^2.5.0",
+    "iconv-lite": "^0.7.3",
+    "imapflow": "^2.12.2",
+    "libmime": "^5.6.5",
+    "libqp": "^3.0.2",
+    "mailparser": "^3.15.1",
+    "nodemailer": "^10.6.2"
+  },
+  "devDependencies": {
+    "@fontsource/archivo-black": "^5.3.0",
+    "@fontsource/inter": "^5.3.0",
+    "@fontsource/noto-sans-jp": "^5.3.1",
+    "@fontsource/permanent-marker": "^5.3.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "electron": "^45.5.0",
+    "electron-builder": "^26.18.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "smtp-server": "^3.21.8",
+    "vite": "^8.4.0"
+  },
+  "build": {
+    "appId": "com.pandy.bullshitmails",
+    "productName": "BullShitMails",
+    "copyright": "pandy",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "app/**/*",
+      "dist/**/*",
+      "package.json",
+      "!test/**"
+    ],
+    "asar": true,
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico",
+      "artifactName": "BullShitMails-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "BullShitMails",
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": false
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "releaseType": "release"
+      }
+    ]
+  }
+}

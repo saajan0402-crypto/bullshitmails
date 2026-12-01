@@ -1,0 +1,67 @@
+import React, { useEffect, useState } from 'react';
+import { IconRefresh, IconSearch, IconSettings, IconX } from './Icons.jsx';
+import { sinceText } from '../util.js';
+
+function overallStatus(accounts, statuses) {
+  const list = accounts.map(a => ({ a, s: statuses[a.id] || {} }));
+  const bad = list.filter(x => x.s.state === 'error' || x.s.state === 'offline');
+  if (bad.length) return { tone: 'bad', text: `${bad.map(x => x.a.label || x.a.email).join('・')} に接続できません` };
+  if (list.some(x => !x.s.state || x.s.state === 'connecting' || x.s.state === 'idle')) return { tone: 'wait', text: '接続中…' };
+  const last = list.map(x => x.s.lastChecked).filter(Boolean).sort().pop();
+  return { tone: 'ok', text: `リアルタイム受信中${last ? '・' + sinceText(last) : ''}` };
+}
+
+export default function TopBar({ accounts, statuses, view, unseenTotal, onTab, refreshing, onRefresh, search, onSearch, onSettings }) {
+  const [q, setQ] = useState(search.q);
+  useEffect(() => { setQ(search.q); }, [search.q]);
+  const st = overallStatus(accounts, statuses);
+  const color = st.tone === 'ok' ? 'var(--ok)' : st.tone === 'bad' ? 'var(--danger)' : '#E67700';
+
+  return (
+    <header className="topbar">
+      <div className="logo" aria-label="BullShitMails">
+        <span className="logo-word">Bull<span className="hl">Shit</span>Mails</span>
+        <span className="sticker">NO BS.</span>
+      </div>
+
+      {accounts.length > 0 && (
+        <nav className="tabs" aria-label="アカウント">
+          <button className={'tab' + (view.tab === 'all' ? ' active' : '')} aria-current={view.tab === 'all'} onClick={() => onTab('all')}>
+            すべて{unseenTotal > 0 && <span className="count">{unseenTotal}</span>}
+          </button>
+          {accounts.map(a => {
+            const s = statuses[a.id] || {};
+            const err = s.state === 'error' || s.state === 'offline';
+            return (
+              <button key={a.id} className={'tab' + (view.tab === a.id ? ' active' : '')} aria-current={view.tab === a.id} onClick={() => onTab(a.id)} title={err ? s.lastError || '接続できません' : a.email}>
+                <span className="dot" style={{ background: a.color }} />
+                {a.label || a.email}
+                {err ? <span className="warn" aria-label="接続エラー" /> : s.unseen > 0 && <span className="count">{s.unseen}</span>}
+              </button>
+            );
+          })}
+        </nav>
+      )}
+
+      <div className="spacer" />
+
+      {accounts.length > 0 && (
+        <form className="search" role="search" onSubmit={e => { e.preventDefault(); onSearch(q); }}>
+          <IconSearch size={16} />
+          <input aria-label="メールを検索" placeholder="検索（Enter）" value={q} onChange={e => setQ(e.target.value)} />
+          {q && <button type="button" className="clear" aria-label="検索をクリア" onClick={() => { setQ(''); onSearch(''); }}><IconX size={14} /></button>}
+        </form>
+      )}
+
+      {accounts.length > 0 && (
+        <span className="status-line" title={st.text}>
+          <span className="dot" style={{ width: 7, height: 7, background: color }} />{st.text}
+        </span>
+      )}
+      <button className={'btn-refresh' + (refreshing ? ' spinning' : '')} onClick={onRefresh} disabled={accounts.length === 0} title="今すぐサーバーに確認（F5）">
+        <IconRefresh size={17} />受信を確認
+      </button>
+      <button className="icon-btn" aria-label="設定" onClick={onSettings}><IconSettings size={20} /></button>
+    </header>
+  );
+}

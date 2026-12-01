@@ -1,0 +1,148 @@
+'use strict';
+// 全アカウントの接続をまとめて管理する（Electron に依存しない）
+const EventEmitter = require('events');
+const crypto = require('crypto');
+const { ImapFlow } = require('imapflow');
+const { AccountConnection, INBOX, friendlyError } = require('./account');
+const { sendMail, verifySmtp } = require('./send');
+const { detectServer } = require('./detect');
+
+class MailManager extends EventEmitter {
+  constructor(store) {
+    super();
+    this.store = store;
+    this.conns = new Map();
+  }
+
+  conn(id) {
+    const c = this.conns.get(id);
+    if (!c) throw new Error('アカウントが見つかりません');
+    return c;
+  }
+
+  startAll() {
+    for (const a of this.store.listAccounts()) this.startAccount(a.id);
+  }
+
+  startAccount(id) {
+    const acc = this.store.getAccountWithPassword(id);
+    if (!acc) return;
+    const old = this.conns.get(id);
+    if (old) old.stop().catch(() => {});
+    const c = new AccountConnection(acc, { store: this.store, getRules: () => this.store.listRules() });
+    for (const ev of ['status', 'new', 'mailbox', 'mailboxes']) c.on(ev, data => this.emit(ev, data));
+    this.conns.set(id, c);
+    c.start();
+  }
+
+  async stopAll() {
+    await Promise.all([...this.conns.values()].map(c => c.stop().catch(() => {})));
+  }
+
+  async reconnectAll() {
+    for (const c of this.conns.values()) c.restart().catch(() => {});
+  }
+
+  statuses() {
+    return [...this.conns.values()].map(c => c.status());
+  }
+
+  async refreshAll() {
+    await Promise.all([...this.conns.values()].map(c => c.refresh().catch(() => {})));
+    return this.statuses();
+  }
+
+  // ---- アカウント登録 ----
+  detect(email) { return detectServer(email); }
+
+  async testAccount(acc) {
+    const client = new ImapFlow({
+      host: acc.imap.host, port: acc.imap.port, secure: acc.imap.secure !== false,
+      auth: { user: acc.username || acc.email, pass: acc.password }, logger: false
+    });
+    client.on('error', () => {});
+    try {
+      await client.connect();
+      await client.logout();
+    } catch (e) {
+      try { client.close(); } catch (e2) { /* noop */ }
+      throw new Error('受信サーバー：' + friendlyError(e));
+    }
+    try { await verifySmtp(acc); } catch (e) { throw new Error('送信サーバー：' + friendlyError(e)); }
+    return true;
+  }
+
+  async saveAccount(input) {
+    const isNew = !input.id;
+    const acc = { ...input, id: input.id || crypto.randomUUID() };
+    if (isNew || input.password) {
+      const full = { ...(this.store.getAccountWithPassword(acc.id) || {}), ...acc };
+      await this.testAccount(full);
+    }
+    const saved = this.store.upsertAccount(acc);
+    this.startAccount(acc.id);
+    return saved;
+  }
+
+  async removeAccount(id) {
+    const c = this.conns.get(id);
+    if (c) { await c.stop().catch(() => {}); this.conns.delete(id); }
+    this.store.removeAccount(id);
+  }
+
+  // ---- メール ----
+  async listMessages(accountId, mailbox, { fresh } = {}) {
+    const c = this.conn(accountId);
+    if (!fresh) {
+      const cached = c.cached(mailbox);
+      if (cached.length) {
+        // 先にキャッシュを返し、裏で最新化して 'mailbox' イベントで差し替える
+        c.syncMailbox(mailbox).then(list => this.emit('mailbox', { accountId, mailbox, messages: list })).catch(() => {});
+        return cached;
+      }
+    }
+    return c.syncMailbox(mailbox);
+  }
+
+  unifiedInbox() {
+    const all = [];
+    for (const c of this.conns.values()) all.push(...c.cached(INBOX));
+    return all.sort((a, b) => new Date(b.date) - new Date(a.date)).slice(0, 300);
+  }
+
+  async send(accountId, draft) {
+    const acc = this.store.getAccountWithPassword(accountId);
+    const raw = await sendMail(acc, draft);
+    if (draft.inReplyToUid && draft.inReplyToMailbox) {
+      this.conn(accountId).withMailbox(draft.inReplyToMailbox, c => c.messageFlagsAdd(String(draft.inReplyToUid), ['\\Answered'], { uid: true })).catch(() => {});
+    }
+    this.conn(accountId).appendSent(raw).catch(() => {});
+    return true;
+  }
+
+  // ---- ルール ----
+  async saveRule(rule, { applyExisting } = {}) {
+    const r = { enabled: true, match: 'all', accountIds: [], markRead: false, ...rule, id: rule.id || crypto.randomUUID() };
+    this.store.upsertRule(r);
+    let moved = 0;
+    for (const c of this.conns.values()) {
+      if (r.accountIds.length && !r.accountIds.includes(c.id)) continue;
+      try { await c.ensureFolder(r.folder); } catch (e) { /* 接続できていないアカウントは次回作成 */ }
+      if (applyExisting) {
+        try { moved += await c.applyRuleToExisting(r); } catch (e) { /* 次のアカウントへ */ }
+      }
+    }
+    return { rule: r, moved };
+  }
+
+  async countRuleMatches(rule) {
+    let n = 0;
+    for (const c of this.conns.values()) {
+      if (rule.accountIds && rule.accountIds.length && !rule.accountIds.includes(c.id)) continue;
+      try { n += (await c.findExistingMatches(rule)).length; } catch (e) { /* noop */ }
+    }
+    return n;
+  }
+}
+
+module.exports = { MailManager };

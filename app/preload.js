@@ -1,0 +1,45 @@
+'use strict';
+const { contextBridge, ipcRenderer } = require('electron');
+
+async function call(channel, ...args) {
+  const r = await ipcRenderer.invoke(channel, ...args);
+  if (!r.ok) throw new Error(r.error);
+  return r.data;
+}
+
+const EVENTS = ['status', 'new', 'mailbox', 'mailboxes', 'otp-copied', 'open-message'];
+
+contextBridge.exposeInMainWorld('bsm', {
+  init: () => call('app:init'),
+  detect: email => call('account:detect', email),
+  saveAccount: acc => call('account:save', acc),
+  removeAccount: id => call('account:remove', id),
+  reorderAccounts: ids => call('account:reorder', ids),
+  list: (accountId, mailbox, opts) => call('mail:list', accountId, mailbox, opts),
+  unified: () => call('mail:unified'),
+  mailboxes: accountId => call('mail:mailboxes', accountId),
+  get: (accountId, mailbox, uid) => call('mail:get', accountId, mailbox, uid),
+  setSeen: (accountId, mailbox, uid, seen) => call('mail:setSeen', accountId, mailbox, uid, seen),
+  move: (accountId, mailbox, uid, dest) => call('mail:move', accountId, mailbox, uid, dest),
+  archive: (accountId, mailbox, uid) => call('mail:archive', accountId, mailbox, uid),
+  trash: (accountId, mailbox, uid) => call('mail:trash', accountId, mailbox, uid),
+  search: (accountId, mailbox, q) => call('mail:search', accountId, mailbox, q),
+  refreshAll: () => call('mail:refreshAll'),
+  send: (accountId, draft) => call('mail:send', accountId, draft),
+  createFolder: (accountId, name) => call('mail:createFolder', accountId, name),
+  pickFiles: () => call('dialog:pickFiles'),
+  saveAttachment: (accountId, mailbox, uid, index) => call('attachment:save', accountId, mailbox, uid, index),
+  saveRule: (rule, opts) => call('rule:save', rule, opts),
+  removeRule: id => call('rule:remove', id),
+  countRule: rule => call('rule:count', rule),
+  reorderRules: ids => call('rule:reorder', ids),
+  setSettings: patch => call('settings:set', patch),
+  copy: text => call('clipboard:write', text),
+  openExternal: url => call('shell:open', url),
+  on: (event, cb) => {
+    if (!EVENTS.includes(event)) return () => {};
+    const fn = (_e, data) => cb(data);
+    ipcRenderer.on(event, fn);
+    return () => ipcRenderer.removeListener(event, fn);
+  }
+});
