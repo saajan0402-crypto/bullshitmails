@@ -1,0 +1,79 @@
+'use strict';
+// BullShit Todo&Memo：Webアプリ版と同じ Cloudflare Worker（D1）につなぐ。
+// 画面からの通信はここを通す（ブラウザの制限を受けず、PCでもスマホでも同じように動く）。
+// 先祖返り対策（rev による条件付き更新・409）はサーバー側と画面側のストアで行い、ここは素通し。
+
+const TIMEOUT_MS = 20000;
+
+function normalizeBase(url) {
+  let u = String(url || '').trim();
+  if (!u) return '';
+  if (!/^https?:\/\//i.test(u)) u = 'https://' + u;
+  try {
+    const p = new URL(u);
+    if (p.protocol !== 'https:' && !/^(127\.0\.0\.1|localhost)$/.test(p.hostname)) throw new Error('https のURLを入れてください');
+    return p.origin;
+  } catch (e) {
+    throw new Error(e.message.includes('https') ? e.message : 'URLの形が正しくありません');
+  }
+}
+
+class TodoClient {
+  constructor(store) { this.store = store; }
+
+  base() {
+    const t = this.store.getSettings().todo || {};
+    if (!t.baseUrl) throw new Error('Todo&Memo の接続先（WebアプリのURL）が未設定です');
+    return t.baseUrl;
+  }
+
+  /** 画面からの API 呼び出し。409 などもそのまま返す（画面側で取り込みを判断する） */
+  async request(method, path, body) {
+    if (!/^\/api\//.test(path)) throw new Error('不正なパスです');
+    const res = await fetch(this.base() + path, {
+      method,
+      headers: body !== undefined ? { 'content-type': 'application/json' } : {},
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      signal: AbortSignal.timeout(TIMEOUT_MS)
+    });
+    const data = await res.json().catch(() => ({}));
+    return { status: res.status, data };
+  }
+
+  async uploadImage(base64, type) {
+    const res = await fetch(this.base() + '/api/images', {
+      method: 'POST',
+      headers: { 'content-type': type },
+      body: Buffer.from(base64, 'base64'),
+      signal: AbortSignal.timeout(60000)
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `画像をアップロードできませんでした（HTTP ${res.status}）`);
+    return data.url; // /img/xxxx（Webアプリ版と同じ相対パスで保存する）
+  }
+
+  /** 接続先を確かめてから保存する */
+  async connect(url) {
+    const base = normalizeBase(url);
+    let res;
+    try {
+      res = await fetch(base + '/api/sync?since=999999999999', { signal: AbortSignal.timeout(TIMEOUT_MS) });
+    } catch (e) {
+      throw new Error('つながりませんでした。URLを確かめてください');
+    }
+    const data = await res.json().catch(() => null);
+    if (res.status === 401 || res.status === 403) throw new Error('アクセスが制限されています（Cloudflare Access など）');
+    if (!res.ok || !data || typeof data.seq !== 'number') throw new Error('Todo&Memo のWebアプリのURLではないようです');
+    const cur = this.store.getSettings().todo || {};
+    this.store.setSettings({ todo: { ...cur, baseUrl: base } });
+    return { baseUrl: base };
+  }
+
+  disconnect() {
+    const cur = this.store.getSettings().todo || {};
+    this.store.setSettings({ todo: { ...cur, baseUrl: '' } });
+    return true;
+  }
+}
+
+module.exports = { TodoClient, normalizeBase };

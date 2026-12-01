@@ -6,6 +6,7 @@ const api = window.bsm;
 import { IconX, IconUp, IconDown } from './Icons.jsx';
 import { folderColor, folderDisplay, sinceText } from '../util.js';
 import CalendarSetup from './CalendarSetup.jsx';
+import { TodoSetup } from '../todo/TodoView.jsx';
 
 const LABELS = { from: '差出人', fromDomain: 'ドメイン', fromName: '差出人名', subject: '件名', to: '宛先' };
 
@@ -109,7 +110,7 @@ export default function Settings(p) {
           <button className="icon-btn" aria-label="閉じる" onClick={p.onClose}><IconX size={18} /></button>
         </div>
         <div className="settings-tabs">
-          {[['accounts', 'アカウント'], ['rules', '振り分けルール'], ['calendar', 'カレンダー'], ['general', '一般']].map(([k, l]) => (
+          {[['accounts', 'アカウント'], ['rules', '振り分けルール'], ['calendar', 'カレンダー'], ['todo', 'Todo&Memo'], ['general', '一般']].map(([k, l]) => (
             <button key={k} className={'tab' + (tab === k ? ' active' : '')} onClick={() => onTab(k)}>{l}</button>
           ))}
         </div>
@@ -176,6 +177,25 @@ export default function Settings(p) {
             {!MOBILE && <div className="detected" style={{ fontSize: 12 }}>
               カレンダー画面のショートカット：T 今日 ／ ← → 前・次 ／ D 日・W 週・M 月 ／ N 新しい予定 ／ Ctrl＋ホイール 拡大・縮小 ／ 空いている時間をドラッグで予定作成・予定をドラッグで移動・下端で長さ変更
             </div>}
+          </div>
+        )}
+
+        {tab === 'todo' && (
+          <div className="section">
+            {settings.todo && settings.todo.baseUrl ? (
+              <div className="row-card wrap">
+                <div className="grow">
+                  <b>Webアプリ版とつながっています</b>
+                  <small>{settings.todo.baseUrl}</small>
+                  <small>PC・スマホ・ブラウザのどこで変えても同期されます。古い内容での上書きはしません（他の端末で先に変えていたら、そちらを取り込みます）。</small>
+                </div>
+                <div className="row-actions">
+                  <button className="btn" onClick={async () => { if (window.confirm('接続先の設定を外しますか？（サーバーのデータは消えません）')) { await api.todo.disconnect(); p.onSettings({}); } }}>接続を外す</button>
+                </div>
+              </div>
+            ) : (
+              <TodoSetup settings={settings} onSettings={s => p.onSettings({ todo: s.todo })} compact />
+            )}
           </div>
         )}
 

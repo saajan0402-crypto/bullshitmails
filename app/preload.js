@@ -46,6 +46,12 @@ contextBridge.exposeInMainWorld('bsm', {
   setSettings: patch => call('settings:set', patch),
   copy: text => call('clipboard:write', text),
   openExternal: url => call('shell:open', url),
+  todo: {
+    request: (method, path, body) => call('todo:request', method, path, body),
+    upload: (base64, type) => call('todo:upload', base64, type),
+    connect: url => call('todo:connect', url),
+    disconnect: () => call('todo:disconnect')
+  },
   gcal: {
     status: () => call('gcal:status'),
     saveClient: (id, secret) => call('gcal:saveClient', id, secret),

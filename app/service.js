@@ -4,6 +4,7 @@
 const { Store } = require('./core/store');
 const { MailManager } = require('./core/manager');
 const { GoogleCalendar } = require('./core/google');
+const { TodoClient } = require('./core/todo');
 
 const EXPORT_KIND = 'bullshitjobs-settings';
 
@@ -18,6 +19,7 @@ function createService(env) {
   const store = new Store(env.dataDir, env.crypto);
   const manager = new MailManager(store);
   const gcal = new GoogleCalendar(store, url => env.openExternal(url));
+  const todo = new TodoClient(store);
   const emit = (ch, data) => { try { env.emit(ch, data); } catch (e) { /* 画面がない */ } };
 
   gcal.on('status', s => emit('gcal-status', s));
@@ -94,6 +96,12 @@ function createService(env) {
     'gcal:color': ev => gcal.setEventColor(ev),
     'gcal:setHidden': ids => gcal.setConfig({ hidden: ids }).hidden,
 
+    // ---- Todo&Memo（Webアプリ版と同じサーバー） ----
+    'todo:request': (method, path, body) => todo.request(method, path, body),
+    'todo:upload': (base64, type) => todo.uploadImage(base64, type),
+    'todo:connect': url => todo.connect(url),
+    'todo:disconnect': () => todo.disconnect(),
+
     // ---- ルール ----
     'rule:save': async (rule, opts) => { const r = await manager.saveRule(rule, opts); return { ...r, rules: store.listRules() }; },
     'rule:remove': id => { store.removeRule(id); return store.listRules(); },
@@ -118,7 +126,7 @@ function createService(env) {
   }
 
   return {
-    store, manager, gcal, handlers, call,
+    store, manager, gcal, todo, handlers, call,
     start() { manager.startAll(); },
     stop() { return manager.stopAll(); },
     planNotifications: d => planNotifications(store, d)
@@ -159,7 +167,7 @@ function planNotifications(store, { accountId, inbox, moved }) {
 }
 
 // ---- 書き出し ----
-const PORTABLE_SETTINGS = ['notifications', 'showPreview', 'theme', 'themeMail', 'themeCalendar', 'weekStart', 'autoCopyOtp', 'loadRemoteImages'];
+const PORTABLE_SETTINGS = ['notifications', 'showPreview', 'theme', 'themeMail', 'themeCalendar', 'themeTodo', 'weekStart', 'autoCopyOtp', 'loadRemoteImages', 'todo'];
 
 function exportConfig(store, env) {
   const s = store.getSettings();

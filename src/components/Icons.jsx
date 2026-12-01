@@ -57,3 +57,4 @@ export const IconAuto = ({ size = 18 }) => (
   </svg>
 );
 export const IconCalendar = p => <S {...p}><rect x="3.5" y="5" width="17" height="15" rx="2" /><path d="M3.5 10h17M8 3v4M16 3v4" /></S>;
+export const IconTodo = p => <S {...p} width={2}><path d="m4 7 2 2 3-3M4 15l2 2 3-3M12 8h8M12 16h8" /></S>;

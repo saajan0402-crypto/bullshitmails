@@ -185,6 +185,12 @@ export async function installAndroidBridge() {
     setSettings: patch => call('settings:set', patch),
     copy: text => Native.copyText({ text: String(text) }),
     openExternal: url => (/^https?:/i.test(url) ? Browser.open({ url }) : Promise.resolve(window.open(url, '_system'))),
+    todo: {
+      request: (method, path, body) => call('todo:request', method, path, body),
+      upload: (base64, type) => call('todo:upload', base64, type),
+      connect: url => call('todo:connect', url),
+      disconnect: () => call('todo:disconnect')
+    },
     gcal: {
       status: () => call('gcal:status'),
       saveClient: (id, secret) => call('gcal:saveClient', id, secret),

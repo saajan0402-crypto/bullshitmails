@@ -4,7 +4,7 @@ import { useBack } from '../back.js';
 import { formatTime, formatFull, msgKey, folderDisplay, mailboxLabel, SPECIAL_ORDER, buildFolderTree, initial, fmtAddr, fmtSize } from '../util.js';
 import {
   IconRefresh, IconSearch, IconSettings, IconReply, IconForward, IconArchive, IconTrash, IconMail, IconPen, IconClip, IconX,
-  IconFilter, IconBox, IconFolderLight, IconInbox, IconStar, IconSend, IconDraft, IconBan, IconSun, IconMoon, IconAuto, IconCalendar, IconPlus
+  IconFilter, IconBox, IconFolderLight, IconInbox, IconStar, IconSend, IconDraft, IconBan, IconSun, IconMoon, IconAuto, IconCalendar, IconPlus, IconTodo
 } from '../components/Icons.jsx';
 import BulldogLoader, { useDelayed } from '../components/Loader.jsx';
 import { HtmlBody, TextBody, REMOTE } from '../components/Reader.jsx';
@@ -95,9 +95,9 @@ export function PromptDialog({ prompt, onClose }) {
 // ---------- ロゴ ----------
 function Logo({ mode }) {
   return (
-    <div className="m-logo" aria-label={`BullShitJobs — ${mode === 'calendar' ? 'BullShitCalendars' : 'BullShitMails'}`}>
+    <div className="m-logo" aria-label={`BullShitJobs — ${mode === 'calendar' ? 'BullShitCalendars' : mode === 'todo' ? 'BullShit Todo&Memo' : 'BullShitMails'}`}>
       <span className="m-logo-app">BullShit<b>Jobs</b></span>
-      <span className="m-logo-word">Bull<span className="hl">Shit</span>{mode === 'calendar' ? 'Calendars' : 'Mails'}</span>
+      <span className="m-logo-word">Bull<span className="hl">Shit</span>{mode === 'calendar' ? 'Calendars' : mode === 'todo' ? 'Todo&Memo' : 'Mails'}</span>
     </div>
   );
 }
@@ -130,6 +130,9 @@ export function BottomNav({ mode, onMode, onSettings, unseen }) {
       </button>
       <button className={mode === 'calendar' ? 'on' : ''} aria-current={mode === 'calendar' || undefined} onClick={() => onMode('calendar')}>
         <span className="m-nav-pill"><IconCalendar size={22} /></span>カレンダー
+      </button>
+      <button className={mode === 'todo' ? 'on' : ''} aria-current={mode === 'todo' || undefined} onClick={() => onMode('todo')}>
+        <span className="m-nav-pill"><IconTodo size={22} /></span>Todo
       </button>
       <button onClick={onSettings}><span className="m-nav-pill"><IconSettings size={22} /></span>設定</button>
     </nav>

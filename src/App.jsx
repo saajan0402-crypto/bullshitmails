@@ -12,6 +12,8 @@ import Splitter from './components/Splitter.jsx';
 import Menu from './components/Menu.jsx';
 import FolderDialog from './components/FolderDialog.jsx';
 import CalendarView from './components/CalendarView.jsx';
+import TodoView from './todo/TodoView.jsx';
+import './todo/todo.css';
 import { IconMail, IconTrash, IconArchive, IconFolderLight, IconFilter, IconPen, IconInbox, IconBox } from './components/Icons.jsx';
 import { msgKey, stripRe, fmtAddr, formatFull, folderDisplay, mailboxLabel, buildFolderTree, SPECIAL_ORDER } from './util.js';
 import { MOBILE } from './platform.js';
@@ -75,11 +77,14 @@ export default function App() {
     mq.addEventListener('change', f);
     return () => mq.removeEventListener('change', f);
   }, []);
-  const themeKey = mode === 'calendar' ? 'themeCalendar' : 'themeMail';
+  const themeKey = mode === 'calendar' ? 'themeCalendar' : mode === 'todo' ? 'themeTodo' : 'themeMail';
+  const [todoScope, setTodoScopeRaw] = useState(() => { try { return localStorage.getItem('bsm.todoScope') || 'private'; } catch (e) { return 'private'; } });
+  const [todoTab, setTodoTab] = useState('dashboard');
+  const setTodoScope = v => { setTodoScopeRaw(v); try { localStorage.setItem('bsm.todoScope', v); } catch (e) { /* noop */ } };
   const theme = settings[themeKey] || settings.theme || 'system';
   const effectiveTheme = theme === 'system' ? (sysDark ? 'dark' : 'light') : theme;
   useEffect(() => { document.documentElement.dataset.theme = effectiveTheme; }, [effectiveTheme]);
-  useEffect(() => { document.title = mode === 'calendar' ? 'BullShitJobs — BullShitCalendars' : 'BullShitJobs — BullShitMails'; }, [mode]);
+  useEffect(() => { document.title = 'BullShitJobs — ' + (mode === 'calendar' ? 'BullShitCalendars' : mode === 'todo' ? 'BullShit Todo&Memo' : 'BullShitMails'); }, [mode]);
   const winW = useWindowWidth();
   useEffect(() => { try { localStorage.setItem('bsm.widths', JSON.stringify(widths)); } catch (e) { /* noop */ } }, [widths]);
 
@@ -333,7 +338,7 @@ export default function App() {
   }, []);
 
   // スマホの「戻る」：カレンダーならメールへ。それ以外はアプリを閉じる（裏で受信は続ける）
-  useBack(() => { if (mode === 'calendar') { setMode('mail'); return true; } return false; }, MOBILE);
+  useBack(() => { if (mode === 'calendar' || mode === 'todo') { setMode('mail'); return true; } return false; }, MOBILE);
 
   // ---------- キーボード ----------
   useEffect(() => {
@@ -341,8 +346,8 @@ export default function App() {
       if (MOBILE) return;
       const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable;
       if (e.key === 'F5' || (e.ctrlKey && e.key.toLowerCase() === 'r')) { e.preventDefault(); act.refresh(); return; }
-      if (e.ctrlKey && e.key.toLowerCase() === 'n') { e.preventDefault(); act.compose(); return; }
-      if (typing || ruleDialog || compose || settingsOpen || accountDialog || mode === 'calendar') return;
+      if (mode === 'mail' && e.ctrlKey && e.key.toLowerCase() === 'n') { e.preventDefault(); act.compose(); return; }
+      if (typing || ruleDialog || compose || settingsOpen || accountDialog || mode !== 'mail') return;
       const idx = selected ? shown.findIndex(m => msgKey(m) === msgKey(selected)) : -1;
       if (e.key === 'ArrowDown' || e.key === 'j') { e.preventDefault(); const n = shown[idx + 1]; if (n) setSelected(n); }
       else if (e.key === 'ArrowUp' || e.key === 'k') { e.preventDefault(); const n = shown[idx - 1]; if (n) setSelected(n); }
@@ -543,6 +548,9 @@ export default function App() {
       <div className={'m-app' + (reading ? ' reading' : '')}>
         {mode === 'calendar' ? (
           <CalendarView mobile theme={theme} onTheme={onTheme} settings={settings} status={gcalStatus} onStatus={setGcalStatus} showToast={showToast} />
+        ) : mode === 'todo' ? (
+          <TodoView mobile theme={theme} onTheme={onTheme} settings={settings} onSettings={setSettings} showToast={showToast}
+            scope={todoScope} setScope={setTodoScope} tab={todoTab} setTab={setTodoTab} />
         ) : accounts.length === 0 ? (
           <MobileWelcome onAdd={() => setAccountDialog({})} onImport={openImport} />
         ) : selected ? (
@@ -610,6 +618,9 @@ export default function App() {
       )}
       {mode === 'calendar' ? (
         <CalendarView settings={settings} status={gcalStatus} onStatus={setGcalStatus} sideWidth={sideW} showToast={showToast} />
+      ) : mode === 'todo' ? (
+        <TodoView settings={settings} onSettings={setSettings} showToast={showToast}
+          scope={todoScope} setScope={setTodoScope} tab={todoTab} setTab={setTodoTab} />
       ) : accounts.length === 0 ? (
         <div className="welcome">
           <div className="big">Bull<span className="hl">Shit</span>Mails</div>
