@@ -29,7 +29,7 @@ const dir = process.argv[2];
     imap: { host: '127.0.0.1', port: 1143, secure: false }, smtp: { host: '127.0.0.1', port: 2525, secure: false, insecure: true },
     secret: 'plain:' + Buffer.from(pass).toString('base64') });
   fs.writeFileSync(dir + '/config.json', JSON.stringify({
-    accounts: [acc('a1', 'me@test.local', 'secret', 'Gmail', '#D9480F'), acc('a2', 'work@test.local', 'secret2', '仕事', '#1C7ED6')],
+    accounts: [acc('a1', 'me@test.local', 'secret', 'Gmail', '#D9480F'), acc('a2', 'work@test.local', 'secret2', '仕事', '#1C7ED6'), acc('a3', 'work@test.local', 'secret2', '個人ドメイン', '#2B8A3E'), acc('a4', 'me@test.local', 'secret', 'サブGmail', '#7048E8')],
     rules: [{ id: 'r1', enabled: true, match: 'all', accountIds: [], markRead: false, conditions: [{ field: 'from', value: 'news@weekly.example' }], folder: 'ニュースレター' }],
     settings: { notifications: false, autoCopyOtp: false, loadRemoteImages: false, minimizeToTray: false, launchAtLogin: false,
       google: { clientId: '123-abc.apps.googleusercontent.com', email: 'pandy@gmail.com' } },

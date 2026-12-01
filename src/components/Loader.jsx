@@ -57,3 +57,44 @@ export default function BulldogLoader({ label = 'メールをもぐもぐ中…'
     </div>
   );
 }
+
+/** カレンダー用：手帳にペンで予定を書き込んでいるアニメーション */
+export function NotebookLoader({ label = '予定を書き込み中…', small = false }) {
+  return (
+    <div className={'bulldog notebook' + (small ? ' small' : '')} role="status" aria-live="polite">
+      <svg viewBox="0 0 160 112" width={small ? 120 : 176} height={small ? 84 : 123} aria-hidden="true">
+        {/* 手帳の表紙（後ろ） */}
+        <rect x="20" y="16" width="112" height="86" rx="6" fill="#FFE135" stroke="#16181B" strokeWidth="2.6" transform="rotate(-4 76 59)" />
+        {/* ページ */}
+        <g transform="rotate(-4 76 59)">
+          <rect x="26" y="20" width="100" height="78" rx="4" fill="#FFFDF5" stroke="#16181B" strokeWidth="2.4" />
+          {/* 罫線 */}
+          <path d="M34 42 H118 M34 58 H118 M34 74 H118 M34 90 H96" stroke="#E4E0D2" strokeWidth="1.4" />
+          {/* 日付の見出し */}
+          <rect x="34" y="27" width="22" height="9" rx="2" fill="#16181B" />
+          <path d="M60 31.5 H86" stroke="#16181B" strokeWidth="2.2" strokeLinecap="round" />
+          {/* 書かれていく文字（波線） */}
+          <path className="nb-line nb-l1" d="M36 50 q4 -6 8 0 t8 0 t8 0 t8 0 t8 0 t8 0 t8 0" fill="none" stroke="#16181B" strokeWidth="2.2" strokeLinecap="round" />
+          <path className="nb-line nb-l2" d="M36 66 q4 -6 8 0 t8 0 t8 0 t8 0 t8 0" fill="none" stroke="#16181B" strokeWidth="2.2" strokeLinecap="round" />
+          <path className="nb-line nb-l3" d="M36 82 q4 -6 8 0 t8 0 t8 0 t8 0 t8 0 t8 0" fill="none" stroke="#16181B" strokeWidth="2.2" strokeLinecap="round" />
+          {/* 丸をつけた予定 */}
+          <ellipse className="nb-circle" cx="104" cy="66" rx="9" ry="6" fill="none" stroke="#E03131" strokeWidth="2" />
+        </g>
+        {/* リング */}
+        <g fill="none" stroke="#16181B" strokeWidth="2.4" strokeLinecap="round" transform="rotate(-4 76 59)">
+          <path d="M40 14 v10 M56 14 v10 M72 14 v10 M88 14 v10 M104 14 v10" />
+        </g>
+        {/* ペン */}
+        <g className="nb-pen">
+          <g transform="rotate(35)">
+            <path d="M0 0 L-4 -10 L4 -10 Z" fill="#F4E2C6" stroke="#16181B" strokeWidth="1.8" strokeLinejoin="round" />
+            <path d="M-1.4 -4 L0 0 L1.4 -4 Z" fill="#16181B" />
+            <rect x="-4" y="-38" width="8" height="28" rx="1.5" fill="#16181B" />
+            <rect x="-4" y="-30" width="8" height="5" fill="#FFE135" />
+          </g>
+        </g>
+      </svg>
+      <span className="bulldog-label">{label}</span>
+    </div>
+  );
+}

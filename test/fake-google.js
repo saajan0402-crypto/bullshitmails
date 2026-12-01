@@ -83,6 +83,7 @@ function start({ email = 'pandy@gmail.com', seed = [], port = 0, refreshTokens =
     if (!cal.has(id)) return json(res, 404, { error: { message: 'not found' } });
     if (req.method === 'PATCH') {
       const ev = conf({ ...cal.get(id), ...body });
+      if (body.colorId === null) delete ev.colorId;
       cal.set(id, ev);
       st.log.push({ op: 'patch', id, sendUpdates });
       return json(res, 200, ev);

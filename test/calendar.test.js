@@ -51,6 +51,12 @@ const ok = (c, m) => { if (!c) { console.error('✗ ' + m); process.exitCode = 1
   const upd = await gc.updateEvent({ ...moved, title: '打ち合わせ（変更）', guests: ['ken@example.co.jp', 'sakura@client.example'], meet: true }, { notify: true });
   ok(upd.title === '打ち合わせ（変更）' && upd.guests.length === 2 && upd.meetUrl, '予定を編集（ゲスト追加・Meetはそのまま）');
 
+  const colored = await gc.setEventColor({ calendarId: 'primary-cal', id: upd.id, colorId: '5' });
+  const reset = await gc.setEventColor({ calendarId: 'primary-cal', id: upd.id, colorId: null });
+  ok(colored.colorId === '5' && reset.colorId === null, '予定の色を変更／カレンダーの色に戻す');
+  const withColor = await gc.createEvent({ calendarId: 'primary-cal', title: '色つき', start: '2026-12-05T09:00:00+09:00', end: '2026-12-05T10:00:00+09:00', colorId: '11' }, { notify: false });
+  ok(withColor.colorId === '11', '作成時に色を指定');
+
   await gc.deleteEvent({ calendarId: 'primary-cal', id: upd.id }, { notify: true });
   evs = await gc.listEvents(['primary-cal'], '2026-11-29T00:00:00+09:00', '2026-12-06T00:00:00+09:00');
   ok(!evs.some(e => e.id === upd.id) && g.st.log.find(x => x.op === 'delete').sendUpdates === 'all', '予定を削除（キャンセル通知つき）');
@@ -58,7 +64,7 @@ const ok = (c, m) => { if (!c) { console.error('✗ ' + m); process.exitCode = 1
   // アクセストークン切れ → 自動で更新
   g.st.access.clear();
   evs = await gc.listEvents(['primary-cal'], '2026-11-29T00:00:00+09:00', '2026-12-06T00:00:00+09:00');
-  ok(evs.length === 2, 'アクセストークンが切れても自動で更新して続行');
+  ok(evs.length === 3, 'アクセストークンが切れても自動で更新して続行');
 
   // ログインが失効
   g.st.access.clear(); g.st.refresh.clear(); gc.access = null;

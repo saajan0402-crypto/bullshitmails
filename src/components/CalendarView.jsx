@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import EventDialog from './EventDialog.jsx';
 import CalendarSetup from './CalendarSetup.jsx';
-import BulldogLoader, { useDelayed } from './Loader.jsx';
+import { NotebookLoader, useDelayed } from './Loader.jsx';
+import ColorMenu from './ColorPicker.jsx';
 import { IconRefresh, IconPlus } from './Icons.jsx';
 import {
   DOW, addDays, addMinutes, startOfDay, startOfWeek, startOfMonth, sameDay, ymd, hm, toLocalISO, parseDate,
-  viewRange, rangeTitle, textOn, layoutDay, allDayOn, eventsOnDay
+  viewRange, rangeTitle, textOn, layoutDay, allDayOn, eventsOnDay, EVENT_COLORS
 } from '../cal.js';
 
 const api = window.bsm;
@@ -44,7 +45,7 @@ function MiniMonth({ anchor, view, weekStart, onPick }) {
   );
 }
 
-function EventBlock({ it, color, hourH, onPointerDown, onResizeDown, preview }) {
+function EventBlock({ it, color, hourH, onPointerDown, onResizeDown, preview, onContextMenu }) {
   const ev = it.ev;
   const top = it.top / 60 * hourH;
   const h = Math.max((it.bottom - it.top) / 60 * hourH - 2, 14);
@@ -54,7 +55,7 @@ function EventBlock({ it, color, hourH, onPointerDown, onResizeDown, preview }) 
   return (
     <div className={'cal-ev' + (preview ? ' preview' : '')} role="button" tabIndex={0}
       style={{ top, height: h, left: `calc(${it.col * w}% + 2px)`, width: `calc(${w}% - 4px)`, background: color, color: fg }}
-      onPointerDown={onPointerDown}
+      onPointerDown={onPointerDown} onContextMenu={onContextMenu}
       title={`${ev.title}\n${hm(parseDate(ev.start))}〜${hm(parseDate(ev.end))}${ev.location ? '\n' + ev.location : ''}`}>
       <div className={'cal-ev-title' + (short ? ' one' : '')}>{ev.title}{short && <span className="cal-ev-time"> {hm(parseDate(ev.start))}</span>}</div>
       {!short && <div className="cal-ev-time">{hm(parseDate(ev.start))}〜{hm(parseDate(ev.end))}{ev.meetUrl ? ' ・Meet' : ''}</div>}
@@ -64,7 +65,7 @@ function EventBlock({ it, color, hourH, onPointerDown, onResizeDown, preview }) 
   );
 }
 
-function TimeGrid({ days, events, colorOf, writableOf, hourH, setHourH, onCreate, onOpen, onMove }) {
+function TimeGrid({ days, events, colorOf, writableOf, hourH, setHourH, onCreate, onOpen, onMove, onColorMenu }) {
   const scrollRef = useRef(null);
   const colsRef = useRef(null);
   const [drag, setDrag] = useState(null);
@@ -189,7 +190,7 @@ function TimeGrid({ days, events, colorOf, writableOf, hourH, setHourH, onCreate
         {days.map(d => (
           <div key={+d} className="tg-allday-cell" onDoubleClick={() => onCreate({ start: ymd(d), end: ymd(addDays(d, 1)), allDay: true })}>
             {allDayOn(shown, d).map(ev => (
-              <button key={ev.id} className="chip-ev" style={{ background: colorOf(ev), color: textOn(colorOf(ev)) }} onClick={() => onOpen(ev)} title={ev.title}>{ev.title}</button>
+              <button key={ev.id} className="chip-ev" style={{ background: colorOf(ev), color: textOn(colorOf(ev)) }} onClick={() => onOpen(ev)} onContextMenu={e => onColorMenu(e, ev)} title={ev.title}>{ev.title}</button>
             ))}
           </div>
         ))}
@@ -205,7 +206,7 @@ function TimeGrid({ days, events, colorOf, writableOf, hourH, setHourH, onCreate
                 {sel && sel.day === di && <div className="tg-sel" style={{ top: sel.a / 60 * hourH, height: Math.max((sel.b - sel.a) / 60 * hourH, 6) }}>{`${hm(addMinutes(startOfDay(d), sel.a))}〜${hm(addMinutes(startOfDay(d), sel.b))}`}</div>}
                 {layoutDay(shown, d).map(it => (
                   <EventBlock key={it.ev.id + (it.ev._preview ? 'p' : '')} it={it} color={colorOf(it.ev)} hourH={hourH} preview={it.ev._preview}
-                    onPointerDown={startDrag('move', it.ev)}
+                    onPointerDown={startDrag('move', it.ev)} onContextMenu={e => onColorMenu(e, it.ev)}
                     onResizeDown={writableOf(it.ev) ? startDrag('resize', it.ev) : null} />
                 ))}
                 {sameDay(d, now) && <div className="tg-now" style={{ top: (now.getHours() * 60 + now.getMinutes()) / 60 * hourH }} />}
@@ -218,7 +219,7 @@ function TimeGrid({ days, events, colorOf, writableOf, hourH, setHourH, onCreate
   );
 }
 
-function MonthGrid({ anchor, weekStart, events, colorOf, rowH, setRowH, onOpen, onDay, onCreate }) {
+function MonthGrid({ anchor, weekStart, events, colorOf, rowH, setRowH, onOpen, onDay, onCreate, onColorMenu }) {
   const ref = useRef(null);
   const start = startOfWeek(startOfMonth(anchor), weekStart);
   const today = new Date();
@@ -250,7 +251,7 @@ function MonthGrid({ anchor, weekStart, events, colorOf, rowH, setRowH, onOpen, 
               onDoubleClick={e => { if (e.target === e.currentTarget) onCreate({ start: toLocalISO(addMinutes(startOfDay(d), 600)), end: toLocalISO(addMinutes(startOfDay(d), 660)), allDay: false }); }}>
               <button className={'mg-num' + (sameDay(d, today) ? ' today' : '')} onClick={() => onDay(d)} aria-label={`${d.getMonth() + 1}月${d.getDate()}日を日表示`}>{d.getDate()}</button>
               {list.slice(0, maxChips).map(ev => (
-                <button key={ev.id + ymd(d)} className={'mg-ev' + (ev.allDay ? ' allday' : '')} onClick={() => onOpen(ev)} title={ev.title}
+                <button key={ev.id + ymd(d)} className={'mg-ev' + (ev.allDay ? ' allday' : '')} onClick={() => onOpen(ev)} onContextMenu={e => onColorMenu(e, ev)} title={ev.title}
                   style={ev.allDay ? { background: colorOf(ev), color: textOn(colorOf(ev)) } : undefined}>
                   {!ev.allDay && <span className="dot" style={{ background: colorOf(ev), width: 7, height: 7 }} />}
                   {!ev.allDay && <span className="t">{hm(parseDate(ev.start))}</span>}{ev.title}
@@ -329,7 +330,29 @@ export default function CalendarView({ settings, status, onStatus, sideWidth, sh
   });
 
   const calById = useMemo(() => Object.fromEntries(calendars.map(c => [c.id, c])), [calendars]);
-  const colorOf = ev => (calById[ev.calendarId] || {}).color || '#1C7ED6';
+  const calColor = ev => (calById[ev.calendarId] || {}).color || '#1C7ED6';
+  const colorOf = ev => (ev.colorId && EVENT_COLORS[ev.colorId] ? EVENT_COLORS[ev.colorId][0] : calColor(ev));
+  const [colorMenu, setColorMenu] = useState(null);
+  const openColorMenu = (e, ev) => {
+    e.preventDefault(); e.stopPropagation();
+    if (!writableOf(ev)) return;
+    setColorMenu({ x: e.clientX, y: e.clientY, ev });
+  };
+  useEffect(() => {
+    if (!colorMenu) return;
+    const close = () => setColorMenu(null);
+    window.addEventListener('pointerdown', close);
+    window.addEventListener('keydown', close);
+    return () => { window.removeEventListener('pointerdown', close); window.removeEventListener('keydown', close); };
+  }, [colorMenu]);
+  async function changeColor(ev, colorId) {
+    const same = x => x.id === ev.id && x.calendarId === ev.calendarId;
+    setEvents(list => list.map(x => (same(x) ? { ...x, colorId } : x)));
+    try {
+      const saved = await api.gcal.color({ calendarId: ev.calendarId, id: ev.id, colorId });
+      setEvents(list => list.map(x => (same(x) ? saved : x)));
+    } catch (e) { showToast(`色を変えられませんでした：${e.message}`); reload(); }
+  }
   const writableOf = ev => !!(calById[ev.calendarId] || {}).writable;
   const shown = events.filter(ev => !hidden.has(ev.calendarId));
 
@@ -404,14 +427,19 @@ export default function CalendarView({ settings, status, onStatus, sideWidth, sh
           <button className="icon-btn" aria-label="予定を再読み込み" title="再読み込み" onClick={reload}><IconRefresh size={17} /></button>
         </div>
         <div className="cal-body">
-          {showLoader && <div className="list-loading"><BulldogLoader label="予定をもぐもぐ中…" /></div>}
+          {showLoader && <div className="list-loading"><NotebookLoader /></div>}
           {view === 'month'
             ? <MonthGrid anchor={anchor} weekStart={weekStart} events={shown} colorOf={colorOf} rowH={rowH} setRowH={setRowH}
-                onOpen={ev => setDialog(ev)} onDay={d => { setAnchor(d); setView('day'); }} onCreate={t => newEvent(t)} />
+                onOpen={ev => setDialog(ev)} onDay={d => { setAnchor(d); setView('day'); }} onCreate={t => newEvent(t)} onColorMenu={openColorMenu} />
             : <TimeGrid days={days} events={shown} colorOf={colorOf} writableOf={writableOf} hourH={hourH} setHourH={setHourH}
-                onCreate={t => newEvent(t)} onOpen={ev => setDialog(ev)} onMove={moveEvent} />}
+                onCreate={t => newEvent(t)} onOpen={ev => setDialog(ev)} onMove={moveEvent} onColorMenu={openColorMenu} />}
         </div>
       </section>
+
+      {colorMenu && (
+        <ColorMenu x={colorMenu.x} y={colorMenu.y} event={colorMenu.ev} calendarColor={calColor(colorMenu.ev)}
+          onPick={id => changeColor(colorMenu.ev, id)} onEdit={() => setDialog(colorMenu.ev)} onClose={() => setColorMenu(null)} />
+      )}
 
       {dialog && (
         <EventDialog

@@ -225,11 +225,15 @@ function registerIpc() {
   handle('gcal:cancelSignIn', () => { if (gcal.pendingAuth) gcal.pendingAuth.cancel(); return true; });
   handle('gcal:signOut', () => gcal.signOut());
   handle('gcal:calendars', () => gcal.listCalendars());
-  handle('gcal:events', (ids, timeMin, timeMax) => gcal.listEvents(ids, timeMin, timeMax));
+  handle('gcal:events', async (ids, timeMin, timeMax) => {
+    if (process.env.BSM_SLOW_CAL) await new Promise(r => setTimeout(r, Number(process.env.BSM_SLOW_CAL))); // テスト用
+    return gcal.listEvents(ids, timeMin, timeMax);
+  });
   handle('gcal:create', (ev, opts) => gcal.createEvent(ev, opts || {}));
   handle('gcal:update', (ev, opts) => gcal.updateEvent(ev, opts || {}));
   handle('gcal:move', (ev, opts) => gcal.moveEvent(ev, opts || {}));
   handle('gcal:delete', (ev, opts) => gcal.deleteEvent(ev, opts || {}));
+  handle('gcal:color', ev => gcal.setEventColor(ev));
   handle('gcal:setHidden', ids => gcal.setConfig({ hidden: ids }).hidden);
   handle('mail:createFolder', async (accountId, name) => { const c = manager.conn(accountId); await c.ensureFolder(name); return c.mailboxes; });
 
@@ -253,7 +257,8 @@ function registerIpc() {
 
   handle('settings:set', patch => {
     const s = store.setSettings(patch);
-    if ('theme' in patch) nativeTheme.themeSource = patch.theme === 'dark' || patch.theme === 'light' ? patch.theme : 'system';
+    // 画面ごとにテーマを持つので、OS側の判定（自動）は常にWindowsの設定に従わせ、明示指定は画面側で切り替える
+    if ('theme' in patch || 'themeMail' in patch || 'themeCalendar' in patch) nativeTheme.themeSource = 'system';
     if ('launchAtLogin' in patch) app.setLoginItemSettings({ openAtLogin: !!patch.launchAtLogin, args: ['--hidden'] });
     return s;
   });
@@ -268,8 +273,7 @@ app.whenReady().then(() => {
   manager = new MailManager(store);
   gcal = new GoogleCalendar(store, url => shell.openExternal(url));
   gcal.on('status', s => send('gcal-status', s));
-  const th = store.getSettings().theme;
-  nativeTheme.themeSource = th === 'dark' || th === 'light' ? th : 'system';
+  nativeTheme.themeSource = 'system';
   manager.on('status', s => send('status', s));
   manager.on('mailbox', d => send('mailbox', d));
   manager.on('mailboxes', d => send('mailboxes', d));

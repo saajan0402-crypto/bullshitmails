@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { IconX, IconTrash } from './Icons.jsx';
 import { parseDate, ymd, hm, toLocalISO, addDays } from '../cal.js';
+import { Swatches } from './ColorPicker.jsx';
 
 const api = window.bsm;
 const EMAIL = /^[^@\s,]+@[^@\s,]+\.[^@\s,]+$/;
@@ -18,7 +19,8 @@ function initialForm(event, calendars) {
     location: event.location || '',
     description: event.description || '',
     guests: (event.guests || []).map(g => g.email),
-    meet: !!event.meetUrl || !!event.meet
+    meet: !!event.meetUrl || !!event.meet,
+    colorId: event.colorId || null
   };
 }
 
@@ -69,7 +71,7 @@ export default function EventDialog({ event, calendars, onClose, onSaved, onDele
     setBusy(true); setErr('');
     try {
       const times = build();
-      const payload = { ...event, ...times, title: f.title.trim(), calendarId: f.calendarId, location: f.location, description: f.description, guests: f.guests, meet: f.meet };
+      const payload = { ...event, ...times, title: f.title.trim(), calendarId: f.calendarId, location: f.location, description: f.description, guests: f.guests, meet: f.meet, colorId: f.colorId };
       const saved = isNew ? await api.gcal.create(payload, { notify }) : await api.gcal.update(payload, { notify });
       onSaved(saved, isNew);
     } catch (e) { setErr(e.message); setBusy(false); setConfirm(null); }
@@ -158,6 +160,13 @@ export default function EventDialog({ event, calendars, onClose, onSaved, onDele
               <input id="ev-loc" value={f.location} disabled={readOnly} onChange={e => set({ location: e.target.value })} placeholder="会議室・住所など" />
             </div>
           </div>
+
+          {!readOnly && (
+            <div className="field">
+              <label>色</label>
+              <Swatches value={f.colorId} calendarColor={(calendars.find(c => c.id === f.calendarId) || {}).color || '#1C7ED6'} onPick={id => set({ colorId: id })} />
+            </div>
+          )}
 
           <div className="field">
             <label>Google Meet</label>

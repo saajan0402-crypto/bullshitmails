@@ -84,3 +84,11 @@ export function eventsOnDay(events, day) {
   return events.filter(ev => parseDate(ev.end) > s0 && parseDate(ev.start) < e0)
     .sort((a, b) => (b.allDay - a.allDay) || parseDate(a.start) - parseDate(b.start));
 }
+
+/** Google カレンダーの予定の色（colorId → 色・名前） */
+export const EVENT_COLORS = {
+  '1': ['#7986CB', 'ラベンダー'], '2': ['#33B679', 'セージ'], '3': ['#8E24AA', 'ブドウ'], '4': ['#E67C73', 'フラミンゴ'],
+  '5': ['#F6BF26', 'バナナ'], '6': ['#F4511E', 'ミカン'], '7': ['#039BE5', 'ピーコック'], '8': ['#616161', 'グラファイト'],
+  '9': ['#3F51B5', 'ブルーベリー'], '10': ['#0B8043', 'バジル'], '11': ['#D50000', 'トマト']
+};
+export const COLOR_ORDER = ['11', '4', '6', '5', '2', '10', '7', '9', '1', '3', '8'];

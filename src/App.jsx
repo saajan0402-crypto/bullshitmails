@@ -68,9 +68,11 @@ export default function App() {
     mq.addEventListener('change', f);
     return () => mq.removeEventListener('change', f);
   }, []);
-  const theme = settings.theme || 'system';
+  const themeKey = mode === 'calendar' ? 'themeCalendar' : 'themeMail';
+  const theme = settings[themeKey] || settings.theme || 'system';
   const effectiveTheme = theme === 'system' ? (sysDark ? 'dark' : 'light') : theme;
   useEffect(() => { document.documentElement.dataset.theme = effectiveTheme; }, [effectiveTheme]);
+  useEffect(() => { document.title = mode === 'calendar' ? 'BullShitCalendars' : 'BullShitMails'; }, [mode]);
   const winW = useWindowWidth();
   useEffect(() => { try { localStorage.setItem('bsm.widths', JSON.stringify(widths)); } catch (e) { /* noop */ } }, [widths]);
 
@@ -347,7 +349,7 @@ export default function App() {
         onTabContext={act.tabMenu}
         theme={theme}
         mode={mode} onMode={setMode}
-        onTheme={async t => { setSettings(x => ({ ...x, theme: t })); setSettings(await api.setSettings({ theme: t })); }}
+        onTheme={async t => { setSettings(x => ({ ...x, [themeKey]: t })); setSettings(await api.setSettings({ [themeKey]: t })); }}
       />
       {update.state === 'ready' && (
         <div className="update-bar" role="status">

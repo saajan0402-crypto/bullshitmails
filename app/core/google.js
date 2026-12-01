@@ -213,6 +213,12 @@ class GoogleCalendar extends EventEmitter {
     return normalizeEvent(j, calendarId);
   }
 
+  /** 予定の色だけ変える（colorId 1〜11、null でカレンダーの色） */
+  async setEventColor({ calendarId, id, colorId }) {
+    const j = await this.api('PATCH', `/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(id)}`, { query: { sendUpdates: 'none' }, body: { colorId: colorId || null } });
+    return normalizeEvent(j, calendarId);
+  }
+
   async deleteEvent({ calendarId, id }, { notify }) {
     await this.api('DELETE', `/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(id)}`, { query: { sendUpdates: notify ? 'all' : 'none' } });
     return true;
@@ -230,6 +236,7 @@ function toGoogle(ev) {
     description: ev.description || '',
     attendees: (ev.guests || []).filter(Boolean).map(email => ({ email }))
   };
+  if ('colorId' in ev) body.colorId = ev.colorId || null; // null = カレンダーの色に戻す
   if (ev.allDay) {
     body.start = { date: ev.start.slice(0, 10) };
     body.end = { date: ev.end.slice(0, 10) };

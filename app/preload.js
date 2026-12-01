@@ -54,6 +54,7 @@ contextBridge.exposeInMainWorld('bsm', {
     update: (ev, opts) => call('gcal:update', ev, opts),
     move: (ev, opts) => call('gcal:move', ev, opts),
     remove: (ev, opts) => call('gcal:delete', ev, opts),
+    color: ev => call('gcal:color', ev),
     setHidden: ids => call('gcal:setHidden', ids)
   },
   updateState: () => call('update:state'),

@@ -19,14 +19,14 @@ export default function TopBar({ accounts, statuses, view, unseenTotal, onTab, r
 
   return (
     <header className="topbar">
-      <div className="logo" aria-label="BullShitMails">
-        <span className="logo-word">Bull<span className="hl">Shit</span>Mails</span>
+      <div className="logo" aria-label={mode === 'calendar' ? 'BullShitCalendars' : 'BullShitMails'}>
+        <span className="logo-word">Bull<span className="hl">Shit</span>{mode === 'calendar' ? 'Calendars' : 'Mails'}</span>
         <span className="sticker">NO BS.</span>
       </div>
 
       <div className="mode-switch" role="tablist" aria-label="画面">
-        <button role="tab" aria-selected={mode === 'mail'} className={mode === 'mail' ? 'on' : ''} onClick={() => onMode('mail')}><IconMail size={16} />メール</button>
-        <button role="tab" aria-selected={mode === 'calendar'} className={mode === 'calendar' ? 'on' : ''} onClick={() => onMode('calendar')}><IconCalendar size={16} />カレンダー</button>
+        <button role="tab" aria-selected={mode === 'mail'} aria-label="メール" title="メール" className={mode === 'mail' ? 'on' : ''} onClick={() => onMode('mail')}><IconMail size={18} /></button>
+        <button role="tab" aria-selected={mode === 'calendar'} aria-label="カレンダー" title="カレンダー" className={mode === 'calendar' ? 'on' : ''} onClick={() => onMode('calendar')}><IconCalendar size={18} /></button>
       </div>
 
       {mode === 'mail' && accounts.length > 0 && (
@@ -40,7 +40,7 @@ export default function TopBar({ accounts, statuses, view, unseenTotal, onTab, r
             return (
               <button key={a.id} className={'tab' + (view.tab === a.id ? ' active' : '')} aria-current={view.tab === a.id} onClick={() => onTab(a.id)} onContextMenu={e => onTabContext(e, a.id)} title={err ? s.lastError || '接続できません' : a.email}>
                 <span className="dot" style={{ background: a.color }} />
-                {a.label || a.email}
+                <span className="tab-label">{a.label || a.email}</span>
                 {err ? <span className="warn" aria-label="接続エラー" /> : s.unseen > 0 && <span className="count">{s.unseen}</span>}
               </button>
             );
