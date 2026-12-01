@@ -24,10 +24,20 @@ android {
         versionCode vparts[0] * 10000 + vparts[1] * 100 + vparts[2]
         versionName appVersion
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        // Pixel 8 など今のスマホは arm64 だけ。組み込みNode.jsが大きいので他のCPU向けは入れない
+        ndk {
+            abiFilters 'arm64-v8a'
+        }
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
              // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+    }
+    packaging {
+        // 組み込みNode.jsを圧縮して入れる（ダウンロードを小さく）
+        jniLibs {
+            useLegacyPackaging = true
         }
     }
     signingConfigs {
