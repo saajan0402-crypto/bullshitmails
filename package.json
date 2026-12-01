@@ -1,7 +1,7 @@
 {
   "name": "bullshitmails",
   "productName": "BullShitMails",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "No BS mail client",
   "main": "app/main.js",
   "author": "pandy",
@@ -14,6 +14,7 @@
     "test": "node test/core.test.js"
   },
   "dependencies": {
+    "electron-updater": "^6.8.11",
     "encoding-japanese": "^2.5.0",
     "iconv-lite": "^0.7.3",
     "imapflow": "^2.12.2",
@@ -75,8 +76,14 @@
     "publish": [
       {
         "provider": "github",
+        "owner": "saajan0402-crypto",
+        "repo": "bullshitmails",
         "releaseType": "release"
       }
     ]
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/saajan0402-crypto/bullshitmails.git"
   }
 }

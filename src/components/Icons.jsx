@@ -21,3 +21,30 @@ export const IconDot = p => <S {...p}><circle cx="12" cy="12" r="4" /></S>;
 export const IconPlus = p => <S {...p}><path d="M12 5v14M5 12h14" /></S>;
 export const IconUp = p => <S {...p}><path d="M12 19V5M6 11l6-6 6 6" /></S>;
 export const IconDown = p => <S {...p}><path d="M12 5v14M6 13l6 6 6-6" /></S>;
+
+// 親フォルダ：段ボール箱
+export const IconBox = ({ size = 18 }) => (
+  <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" strokeLinejoin="round" strokeLinecap="round">
+    <path d="M3.5 9.5h17v10a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1z" fill="#D9B47A" stroke="#7A5A2E" strokeWidth="1.4" />
+    <path d="M2.5 6.5l1-3h17l1 3v3h-19z" fill="#E7C996" stroke="#7A5A2E" strokeWidth="1.4" />
+    <path d="M10.5 3.5h3v9.5l-1.5-1-1.5 1z" fill="#F4E6C7" stroke="#7A5A2E" strokeWidth="1.1" />
+    <path d="M6 15.5h4M6 17.5h2.5" stroke="#7A5A2E" strokeWidth="1.1" />
+  </svg>
+);
+
+// 子フォルダ：薄いフォルダ
+export const IconFolderLight = ({ size = 17 }) => (
+  <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" strokeLinejoin="round">
+    <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" fill="#F1F2F3" stroke="#A3A8AE" strokeWidth="1.5" />
+  </svg>
+);
+
+export const IconInbox = p => <S {...p}><path d="M4 13l2.5-7h11L20 13v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z" /><path d="M4 13h4.5l1 2h5l1-2H20" /></S>;
+export const IconStar = p => <S {...p}><path d="M12 4l2.4 5 5.4.6-4 3.7 1.1 5.4L12 16l-4.9 2.7 1.1-5.4-4-3.7 5.4-.6z" /></S>;
+export const IconSend = p => <S {...p}><path d="M4 12l16-7-6 15-3-6z" /><path d="M11 14l9-9" /></S>;
+export const IconDraft = p => <S {...p}><path d="M6 3h9l4 4v14H6z" /><path d="M14 3v5h5" /></S>;
+export const IconBan = p => <S {...p}><circle cx="12" cy="12" r="8" /><path d="M6.5 6.5l11 11" /></S>;
+export const IconChevron = ({ open, size = 14 }) => (
+  <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"
+    style={{ transform: open ? 'rotate(90deg)' : 'none', transition: 'transform 0.12s' }}><path d="M9 6l6 6-6 6" /></svg>
+);

@@ -20,7 +20,7 @@ const dir = process.argv[2];
     [{ from: 'サンプル決済サービス <billing@example-pay.jp>', to: 'me@test.local', subject: '11月分のご請求書', html: '<div style="font-family:sans-serif;max-width:560px"><h2 style="margin:0 0 12px">11月分のご請求</h2><p>いつもご利用ありがとうございます。<br>11月分のご請求金額は <b>¥12,000</b> です。</p><p><a href="https://example.com/invoice">請求書を確認する</a></p><img src="https://tracker.example/open.png" width="1" height="1"></div>' }, 190],
     [{ from: '佐藤 美咲 <misaki@example.com>', to: 'me@test.local', subject: '来週の打ち合わせについて', text: 'お疲れさまです。佐藤です。\n\n来週火曜の打ち合わせですが、先方の都合で 14:00 から 15:30 に変更になりました。\n場所は変わらず 3F 会議室です。\n\n資料は前日までに共有フォルダへ入れておきます。\nご確認よろしくお願いいたします。' }, 50],
     [{ from: 'サンプル銀行 <noreply@bank.example>', to: 'me@test.local', subject: 'ワンタイムパスワードのお知らせ', text: 'お客様のワンタイムパスワードは 482913 です。\n有効期限は発行から10分です。' }, 0.5]
-  ], ['ニュースレター']);
+  ], ['ニュースレター', 'クライアント', 'クライアント/A社', 'クライアント/B社', 'クライアント/B社/2025', '保管', '保管/請求書']);
   await mk('work@test.local', 'secret2', [
     [{ from: '山本 さくら <sakura@client.example>', to: 'work@test.local', subject: '素材の受け渡しについて', text: '素材一式をお送りします。' }, 120]
   ]);

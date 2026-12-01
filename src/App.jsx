@@ -8,11 +8,24 @@ import Compose from './components/Compose.jsx';
 import Settings from './components/Settings.jsx';
 import AccountDialog from './components/AccountDialog.jsx';
 import ContextMenu from './components/ContextMenu.jsx';
+import Splitter from './components/Splitter.jsx';
 import { msgKey, stripRe, fmtAddr, formatFull, folderDisplay } from './util.js';
 
 const api = window.bsm;
 const INBOX = 'INBOX';
 const byDate = (a, b) => new Date(b.date) - new Date(a.date);
+const DEFAULT_WIDTHS = { side: 230, list: 400 };
+const READER_MIN = 380;
+
+function loadWidths() {
+  try { return { ...DEFAULT_WIDTHS, ...JSON.parse(localStorage.getItem('bsm.widths') || '{}') }; } catch (e) { return DEFAULT_WIDTHS; }
+}
+
+function useWindowWidth() {
+  const [w, setW] = useState(window.innerWidth);
+  useEffect(() => { const f = () => setW(window.innerWidth); window.addEventListener('resize', f); return () => window.removeEventListener('resize', f); }, []);
+  return w;
+}
 
 export default function App() {
   const [boot, setBoot] = useState(null);
@@ -37,6 +50,10 @@ export default function App() {
   const [ctx, setCtx] = useState(null);
   const [toast, setToast] = useState(null);
   const [, setTick] = useState(0);
+  const [widths, setWidths] = useState(loadWidths);
+  const [update, setUpdate] = useState({ state: 'idle' });
+  const winW = useWindowWidth();
+  useEffect(() => { try { localStorage.setItem('bsm.widths', JSON.stringify(widths)); } catch (e) { /* noop */ } }, [widths]);
 
   const viewRef = useRef(view);
   viewRef.current = view;
@@ -59,6 +76,7 @@ export default function App() {
       setStatuses(Object.fromEntries(d.statuses.map(s => [s.accountId, s])));
       if (d.accounts.length === 0) setAccountDialog({});
     });
+    api.updateState().then(setUpdate).catch(() => {});
     const t = setInterval(() => setTick(x => x + 1), 5000);
     return () => clearInterval(t);
   }, []);
@@ -77,6 +95,7 @@ export default function App() {
           setMessages(Object.values(allLists.current).flat().sort(byDate));
         }
       }),
+      api.on('update', setUpdate),
       api.on('otp-copied', ({ code }) => showToast(<span>認証コード <b>{code}</b> をコピーしました</span>)),
       api.on('open-message', m => {
         const mailbox = m.mailbox || INBOX;
@@ -233,6 +252,11 @@ export default function App() {
   if (!boot) return <div className="app" />;
 
   const accountsById = Object.fromEntries(accounts.map(a => [a.id, a]));
+  const room = winW - 56 - 32; // 左右の余白と仕切り2本
+  const sideMax = Math.max(160, Math.min(420, room - widths.list - READER_MIN));
+  const sideW = Math.min(Math.max(160, widths.side), sideMax);
+  const listMax = Math.max(280, Math.min(760, room - sideW - READER_MIN));
+  const listW = Math.min(Math.max(280, widths.list), listMax);
   const unseenTotal = accounts.reduce((n, a) => n + ((statuses[a.id] && statuses[a.id].unseen) || 0), 0);
 
   return (
@@ -244,6 +268,14 @@ export default function App() {
         search={search} onSearch={act.runSearch}
         onSettings={() => setSettingsOpen('accounts')}
       />
+      {update.state === 'ready' && (
+        <div className="update-bar" role="status">
+          <span className="sticker" style={{ transform: 'rotate(-3deg)' }}>NEW</span>
+          <span>BullShitMails <b>v{update.version}</b> の準備ができました</span>
+          <button className="btn-sticker" style={{ height: 34, fontSize: 12 }} onClick={() => api.installUpdate()}>再起動して更新</button>
+          <span className="update-note">あとで：次に終了したときに自動で更新されます</span>
+        </div>
+      )}
       {accounts.length === 0 ? (
         <div className="welcome">
           <div className="big">Bull<span className="hl">Shit</span>Mails</div>
@@ -257,8 +289,12 @@ export default function App() {
             onSelect={mailbox => { setSelected(null); setView(v => ({ ...v, mailbox })); }}
             onCompose={() => act.compose()}
             onNewRule={() => setRuleDialog({ seed: null })}
+            width={sideW}
           />
+          <Splitter label="フォルダ列の幅" value={sideW} min={160} max={sideMax}
+            onChange={v => setWidths(w => ({ ...w, side: v }))} onReset={() => setWidths(w => ({ ...w, side: DEFAULT_WIDTHS.side }))} />
           <MessageList
+            width={listW}
             view={view} messages={shown} loading={loading || search.busy} search={search}
             accountsById={accountsById} selected={selected} unreadOnly={unreadOnly}
             onToggleUnread={() => setUnreadOnly(x => !x)}
@@ -267,6 +303,8 @@ export default function App() {
             onContext={(e, m) => { e.preventDefault(); setCtx({ x: e.clientX, y: e.clientY, m }); }}
             onClearSearch={() => setSearch({ q: '', results: null, busy: false })}
           />
+          <Splitter label="メール一覧の幅" value={listW} min={280} max={listMax}
+            onChange={v => setWidths(w => ({ ...w, list: v }))} onReset={() => setWidths(w => ({ ...w, list: DEFAULT_WIDTHS.list }))} />
           <Reader
             message={selected} detail={detail} error={detailError} account={selected && accountsById[selected.accountId]}
             settings={settings}
@@ -317,7 +355,9 @@ export default function App() {
 
       {settingsOpen && (
         <Settings
-          tab={settingsOpen} onTab={setSettingsOpen} version={boot.version}
+          tab={settingsOpen} onTab={setSettingsOpen} version={boot.version} packaged={boot.packaged}
+          update={update} onCheckUpdate={async () => { setUpdate({ state: 'checking' }); const s = await api.checkUpdate(); if (s) setUpdate(s); }}
+          onInstallUpdate={() => api.installUpdate()}
           accounts={accounts} statuses={statuses} rules={rules} settings={settings}
           onClose={() => setSettingsOpen(null)}
           onAddAccount={() => setAccountDialog({})}

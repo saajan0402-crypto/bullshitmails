@@ -16,7 +16,7 @@ function OtpCopy({ code, onCopy }) {
 
 const isRecent = (iso, min) => Date.now() - new Date(iso).getTime() < min * 60 * 1000;
 
-export default function MessageList({ view, messages, loading, search, accountsById, selected, unreadOnly, onToggleUnread, onSelect, onCopy, onContext, onClearSearch }) {
+export default function MessageList({ width, view, messages, loading, search, accountsById, selected, unreadOnly, onToggleUnread, onSelect, onCopy, onContext, onClearSearch }) {
   const ref = useRef(null);
   const selKey = selected && msgKey(selected);
   useEffect(() => {
@@ -25,12 +25,13 @@ export default function MessageList({ view, messages, loading, search, accountsB
     if (el) el.scrollIntoView({ block: 'nearest' });
   }, [selKey]);
 
+  const unreadCount = messages.filter(m => !m.seen).length;
   const title = search.results ? `「${search.q}」の検索結果` : view.mailbox === 'INBOX' ? '受信トレイ' : folderDisplay(view.mailbox);
 
   return (
-    <section className="card list" aria-label="メール一覧">
+    <section className="card list" aria-label="メール一覧" style={{ width }}>
       <div className="list-head">
-        <h2>{title}</h2>
+        <h2>{title}{!search.results && unreadCount > 0 && <span className="unread-count">未読 {unreadCount}</span>}</h2>
         {search.results
           ? <button className="toggle-link" onClick={onClearSearch}>検索を閉じる</button>
           : <button className={'toggle-link' + (unreadOnly ? ' on' : '')} onClick={onToggleUnread} aria-pressed={unreadOnly}>未読のみ</button>}

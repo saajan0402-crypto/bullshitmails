@@ -79,3 +79,48 @@ export const msgKey = m => `${m.accountId}|${m.mailbox}|${m.uid}`;
 export function stripRe(subject) {
   return String(subject || '').replace(/^\s*((re|fw|fwd|返信|転送)\s*[:：]\s*)+/i, '').trim();
 }
+
+/**
+ * フォルダ一覧をツリーにする。
+ * 受信トレイ配下の「INBOX.xxx」（Xserver・お名前.com 型）は最上位として扱う。
+ * 特殊フォルダ（送信済み・ゴミ箱など）はツリーに含めない。
+ * @returns [{ key, name, path|null, children: [] }]
+ */
+export function buildFolderTree(mailboxes, extraPaths = []) {
+  const root = { children: [], map: new Map() };
+  const items = [];
+  const seen = new Set();
+  for (const m of mailboxes) {
+    if (m.specialUse || m.path === 'INBOX' || seen.has(m.path)) continue;
+    seen.add(m.path);
+    items.push({ path: m.path, delimiter: m.delimiter || '/' });
+  }
+  for (const p of extraPaths) if (p && p !== 'INBOX' && !seen.has(p)) { seen.add(p); items.push({ path: p, delimiter: guessDelimiter(p) }); }
+
+  for (const it of items) {
+    const d = it.delimiter;
+    let rel = it.path;
+    if (rel.startsWith('INBOX' + d)) rel = rel.slice(6);
+    const parts = rel.split(d).filter(Boolean);
+    let node = root;
+    let key = '';
+    parts.forEach((name, i) => {
+      key = key ? key + '/' + name : name;
+      if (!node.map.has(name)) {
+        const child = { key, name, path: null, children: [], map: new Map() };
+        node.map.set(name, child);
+        node.children.push(child);
+      }
+      node = node.map.get(name);
+      if (i === parts.length - 1) node.path = it.path;
+    });
+  }
+  const finish = n => { n.children.sort((a, b) => a.name.localeCompare(b.name, 'ja')); n.children.forEach(finish); delete n.map; return n; };
+  finish(root);
+  // 中身が特殊フォルダだけの入れ物（[Gmail] など）は出さない
+  return root.children.filter(n => n.path || n.children.length);
+}
+
+function guessDelimiter(p) {
+  return /^INBOX\./.test(p) ? '.' : '/';
+}

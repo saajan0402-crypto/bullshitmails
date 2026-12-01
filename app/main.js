@@ -5,6 +5,35 @@ const fs = require('fs');
 const { Store } = require('./core/store');
 const { MailManager } = require('./core/manager');
 
+// ---------- 自動更新（GitHub Releases） ----------
+let updateState = { state: 'idle' };
+function setupAutoUpdate() {
+  if (!app.isPackaged) return;
+  let autoUpdater;
+  try { ({ autoUpdater } = require('electron-updater')); } catch (e) { return; }
+  autoUpdater.autoDownload = true;
+  autoUpdater.autoInstallOnAppQuit = true;
+  const set = s => { updateState = s; send('update', s); };
+  autoUpdater.on('checking-for-update', () => set({ state: 'checking' }));
+  autoUpdater.on('update-available', i => set({ state: 'downloading', version: i.version, percent: 0 }));
+  autoUpdater.on('update-not-available', () => set({ state: 'latest', checkedAt: new Date().toISOString() }));
+  autoUpdater.on('download-progress', p => set({ ...updateState, state: 'downloading', percent: Math.round(p.percent) }));
+  autoUpdater.on('update-downloaded', i => {
+    set({ state: 'ready', version: i.version });
+    if (Notification.isSupported()) {
+      const n = new Notification({ title: `BullShitMails v${i.version} の準備ができました`, body: 'アプリの「再起動して更新」を押すか、次に終了したときに更新されます' });
+      n.on('click', showWindow);
+      n.show();
+    }
+  });
+  autoUpdater.on('error', e => set({ state: 'error', message: String(e && e.message || e).slice(0, 200) }));
+  const check = () => autoUpdater.checkForUpdates().catch(() => {});
+  setTimeout(check, 15 * 1000);
+  setInterval(check, 4 * 60 * 60 * 1000);
+  ipcMain.handle('update:check', async () => { await check(); return updateState; });
+  ipcMain.handle('update:install', () => { quitting = true; autoUpdater.quitAndInstall(false, true); return true; });
+}
+
 app.setAppUserModelId('com.pandy.bullshitmails');
 if (process.env.BSM_USERDATA) app.setPath('userData', process.env.BSM_USERDATA); // テスト用
 
@@ -144,8 +173,10 @@ function registerIpc() {
     try { return { ok: true, data: await fn(...args) }; } catch (err) { return { ok: false, error: String(err && err.message || err) }; }
   });
 
+  handle('update:state', () => updateState);
   handle('app:init', () => ({
     version: app.getVersion(),
+    packaged: app.isPackaged,
     accounts: store.listAccounts(),
     rules: store.listRules(),
     settings: store.getSettings(),
@@ -210,6 +241,7 @@ app.whenReady().then(() => {
   manager.on('mailboxes', d => send('mailboxes', d));
   manager.on('new', d => { send('new', d); notifyNew(d); });
   registerIpc();
+  setupAutoUpdate();
   createTray();
   if (!process.argv.includes('--hidden')) createWindow();
   manager.startAll();

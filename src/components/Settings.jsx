@@ -13,6 +13,19 @@ function Switch({ checked, onChange, label }) {
   );
 }
 
+function updateText(u, packaged) {
+  if (!packaged) return '開発版のため自動更新はオフです';
+  if (!u) return '';
+  switch (u.state) {
+    case 'checking': return '新しいバージョンを確認しています…';
+    case 'downloading': return `v${u.version} をダウンロード中…${u.percent ? ` ${u.percent}%` : ''}`;
+    case 'ready': return `v${u.version} の準備ができました`;
+    case 'latest': return '最新バージョンです（自動で4時間ごとに確認しています）';
+    case 'error': return `確認できませんでした：${u.message || ''}`;
+    default: return '起動時と4時間ごとに自動で確認します';
+  }
+}
+
 function stateText(s) {
   if (!s) return '未接続';
   return { online: `接続中・${s.lastChecked ? sinceText(s.lastChecked) + 'に確認' : ''}`, connecting: '接続しています…', offline: '切断（再接続を試みています）', error: 'エラー', idle: '待機中' }[s.state] || s.state;
@@ -102,7 +115,15 @@ export default function Settings(p) {
             <div className="detected" style={{ marginTop: 8 }}>
               ショートカット：F5 受信を確認 ／ Ctrl+N 新規メール ／ ↑↓ 移動 ／ E アーカイブ ／ Delete 削除 ／ R 返信 ／ Ctrl+Enter 送信
             </div>
-            <small style={{ color: 'var(--subtle)' }}>BullShitMails v{p.version}</small>
+            <div className="row-card">
+              <div className="grow">
+                <b>BullShitMails v{p.version}</b>
+                <small>{updateText(p.update, p.packaged)}</small>
+              </div>
+              {p.update && p.update.state === 'ready'
+                ? <button className="btn-sticker" onClick={p.onInstallUpdate}>再起動して更新</button>
+                : <button className="btn" onClick={p.onCheckUpdate} disabled={!p.packaged || (p.update && ['checking', 'downloading'].includes(p.update.state))}>更新を確認</button>}
+            </div>
           </div>
         )}
       </div>

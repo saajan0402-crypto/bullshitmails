@@ -7,7 +7,9 @@ async function call(channel, ...args) {
   return r.data;
 }
 
-const EVENTS = ['status', 'new', 'mailbox', 'mailboxes', 'otp-copied', 'open-message'];
+const EVENTS = ['status', 'new', 'mailbox', 'mailboxes', 'otp-copied', 'open-message', 'update'];
+
+async function raw(channel) { return ipcRenderer.invoke(channel); }
 
 contextBridge.exposeInMainWorld('bsm', {
   init: () => call('app:init'),
@@ -36,6 +38,9 @@ contextBridge.exposeInMainWorld('bsm', {
   setSettings: patch => call('settings:set', patch),
   copy: text => call('clipboard:write', text),
   openExternal: url => call('shell:open', url),
+  updateState: () => call('update:state'),
+  checkUpdate: () => raw('update:check').catch(() => null),
+  installUpdate: () => raw('update:install'),
   on: (event, cb) => {
     if (!EVENTS.includes(event)) return () => {};
     const fn = (_e, data) => cb(data);
