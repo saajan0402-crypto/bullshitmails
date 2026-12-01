@@ -5,6 +5,7 @@ const { Store } = require('./core/store');
 const { MailManager } = require('./core/manager');
 const { GoogleCalendar } = require('./core/google');
 const { TodoClient } = require('./core/todo');
+const { latestRelease } = require('./core/update');
 
 const EXPORT_KIND = 'bullshitjobs-settings';
 
@@ -35,6 +36,8 @@ function createService(env) {
       settings: store.getSettings(),
       statuses: manager.statuses()
     }),
+
+    'app:latestRelease': () => latestRelease(),
 
     'account:detect': email => manager.detect(email),
     'account:save': async acc => { const a = await manager.saveAccount(acc); return { account: a, accounts: store.listAccounts() }; },

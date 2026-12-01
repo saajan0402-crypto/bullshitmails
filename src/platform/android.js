@@ -75,13 +75,10 @@ const verNum = v => String(v || '0').replace(/^v/, '').split('.').map(n => parse
 async function checkUpdate(current) {
   updateState = { state: 'checking' }; emitLocal('update', updateState);
   try {
-    const res = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { headers: { Accept: 'application/vnd.github+json' } });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const rel = await res.json();
-    const apk = (rel.assets || []).find(a => /\.apk$/i.test(a.name));
-    const latest = String(rel.tag_name || '').replace(/^v/, '');
-    updateState = apk && verNum(latest) > verNum(current)
-      ? { state: 'available', version: latest, url: apk.browser_download_url, page: rel.html_url }
+    // 画面からは外部へ直接通信できない（CSP）ので、アプリ内の Node.js に問い合わせてもらう
+    const rel = await call('app:latestRelease');
+    updateState = rel.apkUrl && verNum(rel.version) > verNum(current)
+      ? { state: 'available', version: rel.version, url: rel.apkUrl, page: rel.page }
       : { state: 'latest', checkedAt: new Date().toISOString() };
   } catch (e) {
     updateState = { state: 'error', message: e.message };
