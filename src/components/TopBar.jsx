@@ -11,7 +11,7 @@ function overallStatus(accounts, statuses) {
   return { tone: 'ok', text: `リアルタイム受信中${last ? '・' + sinceText(last) : ''}` };
 }
 
-export default function TopBar({ accounts, statuses, view, unseenTotal, onTab, refreshing, onRefresh, search, onSearch, onSettings }) {
+export default function TopBar({ accounts, statuses, view, unseenTotal, onTab, refreshing, onRefresh, search, onSearch, onSettings, onTabContext }) {
   const [q, setQ] = useState(search.q);
   useEffect(() => { setQ(search.q); }, [search.q]);
   const st = overallStatus(accounts, statuses);
@@ -26,14 +26,14 @@ export default function TopBar({ accounts, statuses, view, unseenTotal, onTab, r
 
       {accounts.length > 0 && (
         <nav className="tabs" aria-label="アカウント">
-          <button className={'tab' + (view.tab === 'all' ? ' active' : '')} aria-current={view.tab === 'all'} onClick={() => onTab('all')}>
+          <button className={'tab' + (view.tab === 'all' ? ' active' : '')} aria-current={view.tab === 'all'} onClick={() => onTab('all')} onContextMenu={e => onTabContext(e, 'all')}>
             すべて{unseenTotal > 0 && <span className="count">{unseenTotal}</span>}
           </button>
           {accounts.map(a => {
             const s = statuses[a.id] || {};
             const err = s.state === 'error' || s.state === 'offline';
             return (
-              <button key={a.id} className={'tab' + (view.tab === a.id ? ' active' : '')} aria-current={view.tab === a.id} onClick={() => onTab(a.id)} title={err ? s.lastError || '接続できません' : a.email}>
+              <button key={a.id} className={'tab' + (view.tab === a.id ? ' active' : '')} aria-current={view.tab === a.id} onClick={() => onTab(a.id)} onContextMenu={e => onTabContext(e, a.id)} title={err ? s.lastError || '接続できません' : a.email}>
                 <span className="dot" style={{ background: a.color }} />
                 {a.label || a.email}
                 {err ? <span className="warn" aria-label="接続エラー" /> : s.unseen > 0 && <span className="count">{s.unseen}</span>}

@@ -94,7 +94,7 @@ function createWindow() {
   });
   win.setMenu(null);
   win.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
-  win.once('ready-to-show', () => { if (!SMOKE) win.show(); });
+  win.once('ready-to-show', () => win.show());
 
   // メール内のリンクは既定のブラウザで開く
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -194,7 +194,10 @@ function registerIpc() {
     const c = manager.conn(accountId);
     return c.mailboxes.length ? c.mailboxes : c.refreshMailboxes();
   });
-  handle('mail:get', (accountId, mailbox, uid) => manager.conn(accountId).getMessage(mailbox, uid));
+  handle('mail:get', async (accountId, mailbox, uid) => {
+    if (process.env.BSM_SLOW) await new Promise(r => setTimeout(r, Number(process.env.BSM_SLOW))); // テスト用
+    return manager.conn(accountId).getMessage(mailbox, uid);
+  });
   handle('mail:setSeen', (accountId, mailbox, uid, seen) => manager.conn(accountId).setSeen(mailbox, uid, seen));
   handle('mail:move', (accountId, mailbox, uid, dest) => manager.conn(accountId).move(mailbox, uid, dest));
   handle('mail:archive', (accountId, mailbox, uid) => manager.conn(accountId).archive(mailbox, uid));
@@ -202,6 +205,12 @@ function registerIpc() {
   handle('mail:search', (accountId, mailbox, q) => manager.conn(accountId).search(mailbox, q));
   handle('mail:refreshAll', () => manager.refreshAll());
   handle('mail:send', (accountId, draft) => manager.send(accountId, draft));
+  handle('mail:prefetch', (accountId, mailbox, uids) => { manager.prefetch(accountId, mailbox, uids); return true; });
+  handle('mail:markAllRead', (accountId, mailbox) => manager.markAllRead(accountId, mailbox));
+  handle('folder:delete', async (accountId, mailbox, mode) => {
+    const n = await manager.deleteFolder(accountId, mailbox, mode);
+    return { count: n, rules: store.listRules() };
+  });
   handle('mail:createFolder', async (accountId, name) => { const c = manager.conn(accountId); await c.ensureFolder(name); return c.mailboxes; });
 
   handle('dialog:pickFiles', async () => {

@@ -32,10 +32,11 @@ export const IconBox = ({ size = 18 }) => (
   </svg>
 );
 
-// 子フォルダ：薄いフォルダ
+// 子フォルダ：薄い茶色のフォルダ（段ボールと同じ系統の色）
 export const IconFolderLight = ({ size = 17 }) => (
   <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" strokeLinejoin="round">
-    <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" fill="#F1F2F3" stroke="#A3A8AE" strokeWidth="1.5" />
+    <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" fill="#F0DFC0" stroke="#A47E4A" strokeWidth="1.5" />
+    <path d="M3 10h18" stroke="#A47E4A" strokeWidth="1.1" opacity="0.6" />
   </svg>
 );
 

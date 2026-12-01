@@ -101,6 +101,7 @@ export default function Settings(p) {
         {tab === 'general' && (
           <div className="section">
             {[
+              ['showPreview', '一覧に本文の書き出しを表示', 'オフにすると、一覧は件名と差出人だけのすっきり表示になります（認証コードは常に表示）'],
               ['notifications', 'デスクトップ通知', '新着メールを通知します'],
               ['autoCopyOtp', '認証コードを自動でコピー', 'ワンタイムパスワードのメールが届いたら、コードをクリップボードに入れます'],
               ['loadRemoteImages', '外部の画像をいつも表示', 'オフにすると開封の追跡を防げます（メールごとに表示もできます）'],

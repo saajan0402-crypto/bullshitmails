@@ -8,7 +8,7 @@ function loadCollapsed() {
   try { return new Set(JSON.parse(localStorage.getItem('bsm.collapsed') || '[]')); } catch (e) { return new Set(); }
 }
 
-export default function Sidebar({ width, view, accounts, mailboxes, rules, statuses, onSelect, onCompose, onNewRule }) {
+export default function Sidebar({ width, view, accounts, mailboxes, rules, statuses, onSelect, onCompose, onNewRule, onFolderContext }) {
   const [collapsed, setCollapsed] = useState(loadCollapsed);
   useEffect(() => { try { localStorage.setItem('bsm.collapsed', JSON.stringify([...collapsed])); } catch (e) { /* noop */ } }, [collapsed]);
   const toggle = key => setCollapsed(s => { const n = new Set(s); n.has(key) ? n.delete(key) : n.add(key); return n; });
@@ -23,10 +23,11 @@ export default function Sidebar({ width, view, accounts, mailboxes, rules, statu
     ? accounts.reduce((n, a) => n + ((statuses[a.id] && statuses[a.id].unseen) || 0), 0)
     : ((statuses[view.tab] && statuses[view.tab].unseen) || 0);
 
-  const Row = ({ path, label, n, icon, depth = 0, caret, isOpen, onCaret, auto }) => {
+  const Row = ({ path, label, n, icon, depth = 0, caret, isOpen, onCaret, auto, deletable }) => {
     const active = path && view.mailbox === path;
     return (
-      <div className={'tree-row' + (active ? ' active' : '') + (path ? '' : ' virtual')} style={{ paddingLeft: 6 + depth * 18 }}>
+      <div className={'tree-row' + (active ? ' active' : '') + (path ? '' : ' virtual')} style={{ paddingLeft: 6 + depth * 18 }}
+        onContextMenu={path ? e => onFolderContext(e, { path, label, deletable: !!deletable }) : undefined}>
         {caret
           ? <button className="caret" aria-label={isOpen ? `${label} を閉じる` : `${label} を開く`} aria-expanded={isOpen} onClick={onCaret}><IconChevron open={isOpen} /></button>
           : <span className="caret-space" />}
@@ -50,6 +51,7 @@ export default function Sidebar({ width, view, accounts, mailboxes, rules, statu
           icon={hasKids ? <IconBox /> : depth === 0 ? <IconFolderLight /> : <IconFolderLight size={16} />}
           caret={hasKids} isOpen={open} onCaret={() => toggle(node.key)}
           auto={node.path && ruleFolders.has(node.path)}
+          deletable={!!node.path && !hasKids && mbs.some(m => m.path === node.path)}
         />
         {hasKids && open && node.children.map(c => renderNode(c, depth + 1))}
       </React.Fragment>

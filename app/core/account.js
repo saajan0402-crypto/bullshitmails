@@ -5,7 +5,7 @@
 const EventEmitter = require('events');
 const { ImapFlow } = require('imapflow');
 const { simpleParser } = require('mailparser');
-const { findTextPart, decodePart, makePreview, hasAttachments } = require('./mime');
+const { findTextPart, decodePart, makePreview, hasAttachments, stripHtml } = require('./mime');
 const { extractOtp } = require('./otp');
 const { findRule, matchRule, toImapSearch } = require('./rules');
 
@@ -28,6 +28,12 @@ class AccountConnection extends EventEmitter {
     this.watcher = null;
     this.worker = null;
     this.workerConnecting = null;
+    this.reader = null;            // 本文表示専用の接続（一覧の同期待ちに巻き込まれないように）
+    this.readerConnecting = null;
+    this.bodyCache = new Map();    // 開いた・先読みしたメール本文（最近の80通）
+    this.inflight = new Map();
+    this.prefetchQueue = [];
+    this.prefetching = false;
     this.mailboxes = [];
     this.unseen = 0;
     this.stopped = false;
@@ -125,9 +131,10 @@ class AccountConnection extends EventEmitter {
     this.stopped = true;
     clearTimeout(this.retryTimer);
     clearInterval(this.safetyTimer);
-    const w = this.watcher, k = this.worker;
-    this.watcher = null; this.worker = null;
-    for (const c of [w, k]) { if (c) { try { await c.logout(); } catch (e) { try { c.close(); } catch (e2) { /* noop */ } } } }
+    const w = this.watcher, k = this.worker, r = this.reader;
+    this.watcher = null; this.worker = null; this.reader = null;
+    this.prefetchQueue = [];
+    for (const c of [w, k, r]) { if (c) { try { await c.logout(); } catch (e) { try { c.close(); } catch (e2) { /* noop */ } } } }
     this.setState('offline');
   }
 
@@ -145,6 +152,26 @@ class AccountConnection extends EventEmitter {
       return c;
     })();
     try { return await this.workerConnecting; } finally { this.workerConnecting = null; }
+  }
+
+  async getReader() {
+    if (this.reader && this.reader.usable) return this.reader;
+    if (this.readerConnecting) return this.readerConnecting;
+    this.readerConnecting = (async () => {
+      const c = this.newClient('worker');
+      c.on('error', () => {});
+      c.on('close', () => { if (this.reader === c) this.reader = null; });
+      await c.connect();
+      this.reader = c;
+      return c;
+    })();
+    try { return await this.readerConnecting; } finally { this.readerConnecting = null; }
+  }
+
+  async withReader(path, fn) {
+    const c = await this.getReader();
+    const lock = await c.getMailboxLock(path);
+    try { return await fn(c); } finally { lock.release(); }
   }
 
   // 受信トレイなら watcher、それ以外は worker でフォルダを開いて処理する
@@ -178,8 +205,11 @@ class AccountConnection extends EventEmitter {
       };
     });
     // 本文の先頭 3KB だけを、パート番号ごとにまとめて取得
+    // プレビューは新しい40通だけ（初めて開くフォルダを速く表示するため）
+    const previewTargets = new Set(out.map(s => s.uid).sort((a, b) => b - a).slice(0, 40));
     const groups = new Map();
     for (const s of out) {
+      if (!previewTargets.has(s.uid)) continue;
       if (!s._text) continue;
       const key = s._text.part;
       if (!groups.has(key)) groups.set(key, []);
@@ -219,6 +249,7 @@ class AccountConnection extends EventEmitter {
 
   async syncMailbox(path) {
     return this.withMailbox(path, async client => {
+      if (client !== this.watcher) await client.noop(); // 開きっぱなしの接続の件数を最新にする
       const exists = client.mailbox ? client.mailbox.exists : 0;
       let list = [];
       if (exists > 0) {
@@ -321,48 +352,168 @@ class AccountConnection extends EventEmitter {
   }
 
   // ---------- 1通 ----------
-  async getMessage(path, uid) {
-    return this.withMailbox(path, async client => {
-      const m = await client.fetchOne(String(uid), { uid: true, source: true, flags: true }, { uid: true });
-      if (!m) throw new Error('メールが見つかりません（移動または削除された可能性があります）');
-      const parsed = await simpleParser(m.source, { skipImageLinks: true });
-      if (!m.flags || !m.flags.has('\\Seen')) {
-        client.messageFlagsAdd(String(uid), ['\\Seen'], { uid: true }).catch(() => {});
-        this.markSeenInCache(path, uid, true);
+  cacheKey(path, uid) { return `${path}:${uid}`; }
+
+  cachePut(key, detail) {
+    this.bodyCache.delete(key);
+    this.bodyCache.set(key, detail);
+    while (this.bodyCache.size > 80) this.bodyCache.delete(this.bodyCache.keys().next().value);
+  }
+
+  /**
+   * メール本文を取得する。
+   * - 一度開いた／先読みしたメールはメモリから即座に返す
+   * - 400KB 以下はまるごと取得、それより大きい（添付が重い）メールは本文と埋め込み画像だけ取得し、
+   *   添付ファイルは保存するときに初めてダウンロードする
+   */
+  async getMessage(path, uid, { prefetch = false } = {}) {
+    const key = this.cacheKey(path, uid);
+    let detail = this.bodyCache.get(key);
+    if (!detail) {
+      if (!this.inflight.has(key)) {
+        const p = this.loadMessage(path, uid).finally(() => this.inflight.delete(key));
+        this.inflight.set(key, p);
       }
-      let html = parsed.html || null;
-      const attachments = [];
-      (parsed.attachments || []).forEach((a, i) => {
-        if (a.contentId && html && a.contentDisposition !== 'attachment') {
-          const cid = a.contentId.replace(/^<|>$/g, '');
-          const dataUri = `data:${a.contentType};base64,${a.content.toString('base64')}`;
-          html = html.split('cid:' + cid).join(dataUri);
-          if (a.related) return;
-        }
-        attachments.push({ index: i, filename: a.filename || `添付${i + 1}`, contentType: a.contentType, size: a.size });
-      });
-      this.lastParsed = { key: `${path}:${uid}`, parsed };
-      const listOf = v => (v ? v.value.map(addr) : []);
-      return {
-        accountId: this.id, mailbox: path, uid,
-        subject: parsed.subject || '(件名なし)',
-        from: addr(parsed.from && parsed.from.value[0]),
-        to: listOf(parsed.to), cc: listOf(parsed.cc),
-        replyTo: listOf(parsed.replyTo),
-        date: (parsed.date || new Date()).toISOString(),
-        messageId: parsed.messageId || '',
-        references: [].concat(parsed.references || []),
-        html, text: parsed.text || '',
-        attachments,
-        otp: extractOtp(parsed.subject, parsed.text || '')
-      };
+      detail = await this.inflight.get(key);
+      this.cachePut(key, detail);
+    }
+    if (!prefetch && !detail.seen) {
+      detail.seen = true;
+      this.withReader(path, c => c.messageFlagsAdd(String(uid), ['\\Seen'], { uid: true })).catch(() => {});
+      this.markSeenInCache(path, uid, true);
+    }
+    return detail;
+  }
+
+  async loadMessage(path, uid) {
+    return this.withReader(path, async client => {
+      const head = await client.fetchOne(String(uid), { uid: true, size: true, flags: true, bodyStructure: true, envelope: true, headers: ['references', 'in-reply-to'] }, { uid: true });
+      if (!head) throw new Error('メールが見つかりません（移動または削除された可能性があります）');
+      const seen = head.flags ? head.flags.has('\\Seen') : false;
+      if ((head.size || 0) <= 400 * 1024) {
+        const m = await client.fetchOne(String(uid), { uid: true, source: true }, { uid: true });
+        const d = await this.parseFull(path, uid, m.source);
+        return { ...d, seen };
+      }
+      return { ...(await this.loadPartial(client, path, uid, head)), seen };
     });
   }
 
+  async parseFull(path, uid, source) {
+    const parsed = await simpleParser(source, { skipImageLinks: true });
+    let html = parsed.html || null;
+    const attachments = [];
+    (parsed.attachments || []).forEach((a, i) => {
+      if (a.contentId && html && a.contentDisposition !== 'attachment') {
+        const cid = a.contentId.replace(/^<|>$/g, '');
+        if (html.includes('cid:' + cid)) {
+          html = html.split('cid:' + cid).join(`data:${a.contentType};base64,${a.content.toString('base64')}`);
+          if (a.related) return;
+        }
+      }
+      attachments.push({ index: i, filename: a.filename || `添付${i + 1}`, contentType: a.contentType, size: a.size });
+    });
+    this.lastParsed = { key: this.cacheKey(path, uid), parsed };
+    const listOf = v => (v ? v.value.map(addr) : []);
+    return {
+      accountId: this.id, mailbox: path, uid,
+      subject: parsed.subject || '(件名なし)',
+      from: addr(parsed.from && parsed.from.value[0]),
+      to: listOf(parsed.to), cc: listOf(parsed.cc), replyTo: listOf(parsed.replyTo),
+      date: (parsed.date || new Date()).toISOString(),
+      messageId: parsed.messageId || '',
+      references: [].concat(parsed.references || []),
+      html, text: parsed.text || '',
+      attachments,
+      otp: extractOtp(parsed.subject, parsed.text || '')
+    };
+  }
+
+  async loadPartial(client, path, uid, head) {
+    const env = head.envelope || {};
+    const parts = { plain: null, html: null, inline: [], files: [] };
+    (function walk(n) {
+      if (!n) return;
+      const type = String(n.type || '').toLowerCase();
+      const disp = String(n.disposition || '').toLowerCase();
+      const fname = (n.dispositionParameters && n.dispositionParameters.filename) || (n.parameters && n.parameters.name);
+      if (n.childNodes && n.childNodes.length) { n.childNodes.forEach(walk); return; }
+      if (disp !== 'attachment' && type === 'text/plain' && !parts.plain && !fname) parts.plain = n;
+      else if (disp !== 'attachment' && type === 'text/html' && !parts.html && !fname) parts.html = n;
+      else if (n.id && type.startsWith('image/') && disp !== 'attachment' && (n.size || 0) < 1024 * 1024) parts.inline.push(n);
+      else parts.files.push({ part: n.part, filename: fname || `添付（${type}）`, contentType: type, size: n.size || 0 });
+    })(head.bodyStructure);
+
+    const readPart = async part => {
+      const dl = await client.download(String(uid), part, { uid: true });
+      if (!dl || !dl.content) return Buffer.alloc(0);
+      const chunks = [];
+      for await (const ch of dl.content) chunks.push(ch);
+      return Buffer.concat(chunks);
+    };
+    const text = parts.plain ? (await readPart(parts.plain.part)).toString('utf8') : '';
+    let html = parts.html ? (await readPart(parts.html.part)).toString('utf8') : null;
+    if (html) {
+      for (const img of parts.inline) {
+        const cid = String(img.id).replace(/^<|>$/g, '');
+        if (!html.includes('cid:' + cid)) { parts.files.push({ part: img.part, filename: `画像（${img.type}）`, contentType: img.type, size: img.size || 0 }); continue; }
+        const buf = await readPart(img.part);
+        html = html.split('cid:' + cid).join(`data:${img.type};base64,${buf.toString('base64')}`);
+      }
+    }
+    const refsRaw = head.headers ? head.headers.toString() : '';
+    const references = (refsRaw.match(/<[^>]+>/g) || []);
+    const bodyText = text || (html ? stripHtml(html) : '');
+    return {
+      accountId: this.id, mailbox: path, uid,
+      subject: env.subject || '(件名なし)',
+      from: addr((env.from || [])[0]),
+      to: (env.to || []).map(addr), cc: (env.cc || []).map(addr), replyTo: (env.replyTo || []).map(addr),
+      date: toIso(env.date || head.internalDate),
+      messageId: env.messageId || '',
+      references,
+      html, text: bodyText,
+      attachments: parts.files.map(f => ({ index: 'part:' + f.part, filename: f.filename, contentType: f.contentType, size: f.size })),
+      otp: extractOtp(env.subject, bodyText)
+    };
+  }
+
+  /** 一覧に出ているメールを裏で先読みしておく（クリックしたとき即表示するため） */
+  prefetch(path, uids) {
+    const keys = new Set(this.prefetchQueue.map(x => this.cacheKey(x.path, x.uid)));
+    const add = uids.filter(u => !this.bodyCache.has(this.cacheKey(path, u)) && !keys.has(this.cacheKey(path, u))).map(uid => ({ path, uid }));
+    this.prefetchQueue = add.concat(this.prefetchQueue).slice(0, 30);
+    if (!this.prefetching) this.runPrefetch();
+  }
+
+  async runPrefetch() {
+    this.prefetching = true;
+    try {
+      while (this.prefetchQueue.length && !this.stopped) {
+        const { path, uid } = this.prefetchQueue.shift();
+        try { await this.getMessage(path, uid, { prefetch: true }); } catch (e) { /* 次へ */ }
+      }
+    } finally { this.prefetching = false; }
+  }
+
   async getAttachment(path, uid, index) {
-    const key = `${path}:${uid}`;
+    if (typeof index === 'string' && index.startsWith('part:')) {
+      const part = index.slice(5);
+      const detail = this.bodyCache.get(this.cacheKey(path, uid));
+      const meta = detail && detail.attachments.find(a => a.index === index);
+      return this.withReader(path, async c => {
+        const dl = await c.download(String(uid), part, { uid: true, decodeText: false });
+        if (!dl || !dl.content) throw new Error('添付ファイルが見つかりません');
+        const chunks = [];
+        for await (const ch of dl.content) chunks.push(ch);
+        return { filename: (dl.meta && dl.meta.filename) || (meta && meta.filename) || `添付_${part}`, content: Buffer.concat(chunks) };
+      });
+    }
+    const key = this.cacheKey(path, uid);
     if (!this.lastParsed || this.lastParsed.key !== key) {
-      await this.getMessage(path, uid);
+      const m = await this.withReader(path, c => c.fetchOne(String(uid), { uid: true, source: true }, { uid: true }));
+      if (!m) throw new Error('メールが見つかりません');
+      await this.parseFull(path, uid, m.source);
     }
     const a = this.lastParsed.parsed.attachments[index];
     if (!a) throw new Error('添付ファイルが見つかりません');
@@ -383,6 +534,8 @@ class AccountConnection extends EventEmitter {
       ? c.messageFlagsAdd(String(uid), ['\\Seen'], { uid: true })
       : c.messageFlagsRemove(String(uid), ['\\Seen'], { uid: true }));
     this.markSeenInCache(path, uid, seen);
+    const d = this.bodyCache.get(this.cacheKey(path, uid));
+    if (d) d.seen = seen;
   }
 
   async move(path, uids, dest) {
@@ -415,6 +568,72 @@ class AccountConnection extends EventEmitter {
     } else {
       await this.move(path, uid, trash);
     }
+  }
+
+  // ---------- フォルダ操作 ----------
+  async markAllRead(path) {
+    const n = await this.withMailbox(path, async c => {
+      const uids = (await c.search({ seen: false }, { uid: true })) || [];
+      if (uids.length) await c.messageFlagsAdd(uids, ['\\Seen'], { uid: true });
+      return uids.length;
+    });
+    const cache = this.deps.store.readCache(this.id, path);
+    if (cache) {
+      cache.messages.forEach(m => { m.seen = true; });
+      this.deps.store.writeCache(this.id, path, cache);
+      this.emit('mailbox', { accountId: this.id, mailbox: path, messages: cache.messages });
+    }
+    if (path === INBOX) { this.unseen = 0; this.emit('status', this.status()); }
+    for (const d of this.bodyCache.values()) if (d.mailbox === path) d.seen = true;
+    return n;
+  }
+
+  // 開きっぱなしの接続は件数が古いことがあるので、サーバーに今の中身を問い合わせる
+  async currentUids(c) {
+    await c.noop();
+    return (await c.search({ all: true }, { uid: true })) || [];
+  }
+
+  /** フォルダの中のメールをすべてゴミ箱へ（フォルダとルールは残す） */
+  async emptyFolder(path) {
+    if (this.mailboxes.length === 0) await this.refreshMailboxes().catch(() => {});
+    const trash = this.special('\\Trash') || (this.isGmail ? '[Gmail]/Trash' : 'Trash');
+    if (path === trash) throw new Error('ゴミ箱はこの操作の対象外です');
+    await this.ensureFolder(trash);
+    const n = await this.withMailbox(path, async c => {
+      const uids = await this.currentUids(c);
+      if (uids.length) await c.messageMove(uids, trash, { uid: true });
+      return uids.length;
+    });
+    this.deps.store.writeCache(this.id, path, { messages: [] });
+    this.emit('mailbox', { accountId: this.id, mailbox: path, messages: [] });
+    return n;
+  }
+
+  /** フォルダを削除。中のメールは受信トレイに戻す */
+  async deleteFolder(path) {
+    if (this.mailboxes.length === 0) await this.refreshMailboxes().catch(() => {});
+    const mb = this.mailboxes.find(m => m.path === path);
+    if (!mb) return 0;
+    if (path === INBOX || mb.specialUse) throw new Error('このフォルダは削除できません');
+    const d = mb.delimiter || '/';
+    if (this.mailboxes.some(m => m.path.startsWith(path + d))) throw new Error(`「${mb.name}」の中にフォルダがあります。先に中のフォルダを削除してください`);
+    const moved = await this.withMailbox(path, async c => {
+      const uids = await this.currentUids(c);
+      if (uids.length) await c.messageMove(uids, INBOX, { uid: true });
+      const left = await this.currentUids(c);
+      if (left.length) throw new Error('メールを受信トレイに戻しきれなかったため、フォルダは削除しませんでした');
+      return uids.length;
+    });
+    // 削除するフォルダを開いたままの接続があれば閉じる
+    for (const c of [this.reader, this.worker]) {
+      if (c && c.usable && c.mailbox && c.mailbox.path === path) { try { await c.mailboxClose(); } catch (e) { /* noop */ } }
+    }
+    const c = await this.getWorker();
+    await c.mailboxDelete(path);
+    await this.refreshMailboxes().catch(() => {});
+    if (moved) this.serial(() => this.syncInbox(true)).catch(() => {});
+    return moved;
   }
 
   // ---------- ルール ----------

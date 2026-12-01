@@ -120,6 +120,46 @@ class MailManager extends EventEmitter {
     return true;
   }
 
+  prefetch(accountId, mailbox, uids) {
+    const c = this.conns.get(accountId);
+    if (c) c.prefetch(mailbox, uids);
+  }
+
+  targets(accountId) {
+    return accountId === 'all' ? [...this.conns.values()] : [this.conn(accountId)];
+  }
+
+  async markAllRead(accountId, mailbox) {
+    let n = 0;
+    for (const c of this.targets(accountId)) {
+      if (mailbox !== INBOX && !c.mailboxes.some(m => m.path === mailbox)) continue;
+      n += await c.markAllRead(mailbox);
+    }
+    return n;
+  }
+
+  /**
+   * mode = 'folder' : フォルダと、そこへ振り分けるルールを削除（中のメールは受信トレイへ戻す）
+   * mode = 'mails'  : フォルダの中のメールだけゴミ箱へ（フォルダとルールは残す）
+   */
+  async deleteFolder(accountId, mailbox, mode) {
+    let n = 0;
+    const errors = [];
+    for (const c of this.targets(accountId)) {
+      if (!c.mailboxes.some(m => m.path === mailbox)) continue;
+      try { n += mode === 'mails' ? await c.emptyFolder(mailbox) : await c.deleteFolder(mailbox); } catch (e) { errors.push(e.message); }
+    }
+    if (errors.length) throw new Error(errors[0]);
+    if (mode === 'folder') {
+      const affected = this.store.listRules().filter(r => r.folder === mailbox && (accountId === 'all' || !r.accountIds.length || r.accountIds.includes(accountId)));
+      for (const r of affected) {
+        if (accountId === 'all' || !r.accountIds.length || (r.accountIds.length === 1 && r.accountIds[0] === accountId)) this.store.removeRule(r.id);
+        else this.store.upsertRule({ ...r, accountIds: r.accountIds.filter(x => x !== accountId) });
+      }
+    }
+    return n;
+  }
+
   // ---- ルール ----
   async saveRule(rule, { applyExisting } = {}) {
     const r = { enabled: true, match: 'all', accountIds: [], markRead: false, ...rule, id: rule.id || crypto.randomUUID() };

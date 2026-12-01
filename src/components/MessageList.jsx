@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { formatTime, msgKey, folderDisplay } from '../util.js';
 import { IconClip } from './Icons.jsx';
+import BulldogLoader, { useDelayed } from './Loader.jsx';
 
 function OtpCopy({ code, onCopy }) {
   const [done, setDone] = useState(false);
@@ -16,7 +17,7 @@ function OtpCopy({ code, onCopy }) {
 
 const isRecent = (iso, min) => Date.now() - new Date(iso).getTime() < min * 60 * 1000;
 
-export default function MessageList({ width, view, messages, loading, search, accountsById, selected, unreadOnly, onToggleUnread, onSelect, onCopy, onContext, onClearSearch }) {
+export default function MessageList({ width, view, messages, loading, search, accountsById, selected, unreadOnly, showPreview, onToggleUnread, onSelect, onCopy, onContext, onClearSearch }) {
   const ref = useRef(null);
   const selKey = selected && msgKey(selected);
   useEffect(() => {
@@ -26,6 +27,7 @@ export default function MessageList({ width, view, messages, loading, search, ac
   }, [selKey]);
 
   const unreadCount = messages.filter(m => !m.seen).length;
+  const showLoader = useDelayed(loading, 300);
   const title = search.results ? `「${search.q}」の検索結果` : view.mailbox === 'INBOX' ? '受信トレイ' : folderDisplay(view.mailbox);
 
   return (
@@ -37,9 +39,10 @@ export default function MessageList({ width, view, messages, loading, search, ac
           : <button className={'toggle-link' + (unreadOnly ? ' on' : '')} onClick={onToggleUnread} aria-pressed={unreadOnly}>未読のみ</button>}
       </div>
       <div className="list-body" ref={ref} role="listbox" aria-label={title}>
-        {messages.length === 0 && (
+        {showLoader && <div className="list-loading"><BulldogLoader label={search.busy ? '探してもぐもぐ中…' : 'メールをもぐもぐ中…'} /></div>}
+        {messages.length === 0 && !loading && (
           <div className="empty">
-            {loading ? '読み込み中…' : search.results ? '見つかりませんでした' : (<><span className="big">Zero BS.</span>ここにメールはありません</>)}
+            {search.results ? '見つかりませんでした' : (<><span className="big">Zero BS.</span>ここにメールはありません</>)}
           </div>
         )}
         {messages.map(m => {
@@ -69,7 +72,7 @@ export default function MessageList({ width, view, messages, loading, search, ac
               </div>
               {showOtp
                 ? <OtpCopy code={m.otp} onCopy={onCopy} />
-                : m.preview && <div className="prev">{m.preview}</div>}
+                : showPreview && m.preview && <div className="prev">{m.preview}</div>}
             </div>
           );
         })}

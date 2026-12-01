@@ -9,6 +9,9 @@ import Settings from './components/Settings.jsx';
 import AccountDialog from './components/AccountDialog.jsx';
 import ContextMenu from './components/ContextMenu.jsx';
 import Splitter from './components/Splitter.jsx';
+import Menu from './components/Menu.jsx';
+import FolderDialog from './components/FolderDialog.jsx';
+import { IconMail, IconTrash } from './components/Icons.jsx';
 import { msgKey, stripRe, fmtAddr, formatFull, folderDisplay } from './util.js';
 
 const api = window.bsm;
@@ -48,6 +51,8 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(null);
   const [accountDialog, setAccountDialog] = useState(null);
   const [ctx, setCtx] = useState(null);
+  const [menu, setMenu] = useState(null);
+  const [folderDialog, setFolderDialog] = useState(null);
   const [toast, setToast] = useState(null);
   const [, setTick] = useState(0);
   const [widths, setWidths] = useState(loadWidths);
@@ -147,6 +152,7 @@ export default function App() {
   useEffect(() => {
     if (!boot) return;
     setSearch({ q: '', results: null, busy: false });
+    setMessages([]);
     loadView(view);
   }, [view, boot, accounts.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -162,8 +168,25 @@ export default function App() {
     if (!selected.seen) {
       setMessages(list => list.map(m => (msgKey(m) === msgKey(selected) ? { ...m, seen: true } : m)));
     }
+    // 次・前のメールも先読み
+    const idx = shown.findIndex(m => msgKey(m) === msgKey(selected));
+    [shown[idx + 1], shown[idx + 2], shown[idx - 1]].filter(Boolean).forEach(m => api.prefetch(m.accountId, m.mailbox, [m.uid]).catch(() => {}));
     return () => { alive = false; };
   }, [selected && msgKey(selected)]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 一覧の上のほうのメールを裏で先読み（クリックしたら即表示）
+  useEffect(() => {
+    if (search.results || messages.length === 0) return;
+    const t = setTimeout(() => {
+      const per = {};
+      for (const m of messages.slice(0, 40)) {
+        const k = m.accountId + '|' + m.mailbox;
+        (per[k] = per[k] || []).length < 12 && per[k].push(m.uid);
+      }
+      Object.entries(per).forEach(([k, uids]) => { const [a, mb] = k.split('|'); api.prefetch(a, mb, uids).catch(() => {}); });
+    }, 600);
+    return () => clearTimeout(t);
+  }, [messages, search.results]);
 
   const shown = useMemo(() => {
     const base = search.results || messages;
@@ -180,7 +203,8 @@ export default function App() {
   }, [shown, selected]);
 
   // ---------- 操作 ----------
-  const act = useMemo(() => ({
+  const actRef = useRef(null);
+  const act = actRef.current = useMemo(() => ({
     async refresh() {
       setRefreshing(true);
       try {
@@ -195,6 +219,25 @@ export default function App() {
       const seen = !m.seen;
       setMessages(list => list.map(x => (msgKey(x) === msgKey(m) ? { ...x, seen } : x)));
       try { await api.setSeen(m.accountId, m.mailbox, m.uid, seen); } catch (e) { showToast(`失敗：${e.message}`); }
+    },
+    async markAllRead(accountId, mailbox, label) {
+      setMessages(list => list.map(m => ((accountId === 'all' || m.accountId === accountId) && m.mailbox === mailbox ? { ...m, seen: true } : m)));
+      try {
+        const n = await api.markAllRead(accountId, mailbox);
+        showToast(n ? `${label} の ${n} 件を既読にしました` : `${label} に未読はありません`);
+      } catch (e) { showToast(`失敗：${e.message}`); loadView(viewRef.current); }
+    },
+    folderMenu(e, { accountId, path, label, deletable }) {
+      e.preventDefault(); e.stopPropagation();
+      const items = [{ label: 'すべて既読にする', icon: <IconMail size={15} />, onClick: () => actRef.current.markAllRead(accountId, path, label) }];
+      if (deletable) items.push('sep', { label: 'フォルダを削除…', icon: <IconTrash size={15} />, danger: true, onClick: () => setFolderDialog({ accountId, folder: path }) });
+      setMenu({ x: e.clientX, y: e.clientY, title: label, items });
+    },
+    tabMenu(e, tab) {
+      e.preventDefault(); e.stopPropagation(); setCtx(null);
+      const a = accounts.find(x => x.id === tab);
+      const label = tab === 'all' ? 'すべての受信トレイ' : `${(a && (a.label || a.email)) || ''} の受信トレイ`;
+      setMenu({ x: e.clientX, y: e.clientY, title: label, items: [{ label: 'すべて既読にする', icon: <IconMail size={15} />, onClick: () => actRef.current.markAllRead(tab, INBOX, label) }] });
     },
     async copy(text) { await api.copy(String(text).replace(/\s/g, '')); showToast(<span>認証コード <b>{text}</b> をコピーしました</span>); },
     makeRule(m) { setRuleDialog({ seed: m }); },
@@ -260,13 +303,14 @@ export default function App() {
   const unseenTotal = accounts.reduce((n, a) => n + ((statuses[a.id] && statuses[a.id].unseen) || 0), 0);
 
   return (
-    <div className="app" onClick={() => ctx && setCtx(null)}>
+    <div className="app" onClick={() => { if (ctx) setCtx(null); if (menu) setMenu(null); }} onContextMenu={() => { if (menu) setMenu(null); if (ctx) setCtx(null); }}>
       <TopBar
         accounts={accounts} statuses={statuses} view={view} unseenTotal={unseenTotal}
         onTab={tab => { setSelected(null); setView({ tab, mailbox: INBOX }); }}
         refreshing={refreshing} onRefresh={act.refresh}
         search={search} onSearch={act.runSearch}
         onSettings={() => setSettingsOpen('accounts')}
+        onTabContext={act.tabMenu}
       />
       {update.state === 'ready' && (
         <div className="update-bar" role="status">
@@ -289,6 +333,7 @@ export default function App() {
             onSelect={mailbox => { setSelected(null); setView(v => ({ ...v, mailbox })); }}
             onCompose={() => act.compose()}
             onNewRule={() => setRuleDialog({ seed: null })}
+            onFolderContext={(e, info) => { setCtx(null); act.folderMenu(e, { accountId: view.tab, ...info }); }}
             width={sideW}
           />
           <Splitter label="フォルダ列の幅" value={sideW} min={160} max={sideMax}
@@ -296,11 +341,11 @@ export default function App() {
           <MessageList
             width={listW}
             view={view} messages={shown} loading={loading || search.busy} search={search}
-            accountsById={accountsById} selected={selected} unreadOnly={unreadOnly}
+            accountsById={accountsById} selected={selected} unreadOnly={unreadOnly} showPreview={!!settings.showPreview}
             onToggleUnread={() => setUnreadOnly(x => !x)}
             onSelect={setSelected}
             onCopy={act.copy}
-            onContext={(e, m) => { e.preventDefault(); setCtx({ x: e.clientX, y: e.clientY, m }); }}
+            onContext={(e, m) => { e.preventDefault(); e.stopPropagation(); setMenu(null); setCtx({ x: e.clientX, y: e.clientY, m }); }}
             onClearSearch={() => setSearch({ q: '', results: null, busy: false })}
           />
           <Splitter label="メール一覧の幅" value={listW} min={280} max={listMax}
@@ -328,6 +373,26 @@ export default function App() {
           onArchive={() => act.archive(ctx.m)}
           onTrash={() => act.trash(ctx.m)}
           onMove={dest => act.move(ctx.m, dest)}
+        />
+      )}
+
+      {menu && <Menu {...menu} onClose={() => setMenu(null)} />}
+
+      {folderDialog && (
+        <FolderDialog
+          folder={folderDialog.folder}
+          scopeLabel={folderDialog.accountId === 'all' ? 'このフォルダがあるすべてのアカウントが対象です。' : `対象：${(accountsById[folderDialog.accountId] || {}).label || ''}`}
+          ruleCount={rules.filter(r => r.folder === folderDialog.folder).length}
+          onClose={() => setFolderDialog(null)}
+          onConfirm={async mode => {
+            const res = await api.deleteFolder(folderDialog.accountId, folderDialog.folder, mode);
+            setRules(res.rules);
+            setFolderDialog(null);
+            showToast(mode === 'mails' ? `${res.count} 件をゴミ箱に移しました` : `フォルダを削除しました${res.count ? `（${res.count} 件は受信トレイへ）` : ''}`);
+            accounts.forEach(a => api.mailboxes(a.id).then(mbs => setMailboxes(p => ({ ...p, [a.id]: mbs }))).catch(() => {}));
+            if (mode === 'folder' && viewRef.current.mailbox === folderDialog.folder) setView(v => ({ ...v, mailbox: INBOX }));
+            else loadView(viewRef.current);
+          }}
         />
       )}
 

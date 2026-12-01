@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { IconReply, IconForward, IconArchive, IconTrash, IconFilter, IconMail, IconClip } from './Icons.jsx';
 import { formatFull, initial, fmtSize, fmtAddr } from '../util.js';
+import BulldogLoader, { useDelayed } from './Loader.jsx';
 
 const REMOTE = /(<img[^>]+src\s*=\s*["']?\s*https?:|url\(\s*["']?https?:|background\s*=\s*["']?https?:)/i;
 
@@ -54,6 +55,7 @@ function TextBody({ text }) {
 export default function Reader({ message, detail, error, account, settings, onReply, onReplyAll, onForward, onArchive, onTrash, onUnread, onMakeRule, onCopy, onSaveAttachment }) {
   const [allowImages, setAllowImages] = useState(false);
   const [copied, setCopied] = useState(false);
+  const showLoader = useDelayed(!!message && !detail && !error, 300);
   useEffect(() => { setAllowImages(!!settings.loadRemoteImages); setCopied(false); }, [message && message.uid, settings.loadRemoteImages]);
 
   if (!message) {
@@ -115,7 +117,7 @@ export default function Reader({ message, detail, error, account, settings, onRe
       )}
 
       {error && <div className="detected" style={{ color: 'var(--danger)' }}>{error}</div>}
-      {!d && !error && <div style={{ color: 'var(--subtle)' }}>読み込み中…</div>}
+      {!d && !error && showLoader && <div className="reader-loading"><BulldogLoader /></div>}
       {d && hasRemote && !allowImages && (
         <div className="img-banner">外部の画像は止めています（追跡防止）。<button onClick={() => setAllowImages(true)}>このメールの画像を表示</button></div>
       )}
