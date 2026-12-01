@@ -12,6 +12,7 @@ const EVENTS = ['status', 'new', 'mailbox', 'mailboxes', 'otp-copied', 'open-mes
 async function raw(channel) { return ipcRenderer.invoke(channel); }
 
 contextBridge.exposeInMainWorld('bsm', {
+  platform: 'desktop',
   init: () => call('app:init'),
   detect: email => call('account:detect', email),
   saveAccount: acc => call('account:save', acc),
@@ -33,6 +34,9 @@ contextBridge.exposeInMainWorld('bsm', {
   markAllRead: (accountId, mailbox) => call('mail:markAllRead', accountId, mailbox),
   deleteFolder: (accountId, mailbox, mode) => call('folder:delete', accountId, mailbox, mode),
   moveFolder: (accountId, path, parent) => call('folder:move', accountId, path, parent),
+  renameFolder: (accountId, path, name) => call('folder:rename', accountId, path, name),
+  exportConfig: () => call('config:exportFile'),
+  importConfig: () => call('config:importFile'),
   pickFiles: () => call('dialog:pickFiles'),
   saveAttachment: (accountId, mailbox, uid, index) => call('attachment:save', accountId, mailbox, uid, index),
   saveRule: (rule, opts) => call('rule:save', rule, opts),

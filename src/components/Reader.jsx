@@ -3,7 +3,7 @@ import { IconReply, IconForward, IconArchive, IconTrash, IconFilter, IconMail, I
 import { formatFull, initial, fmtSize, fmtAddr } from '../util.js';
 import BulldogLoader, { useDelayed } from './Loader.jsx';
 
-const REMOTE = /(<img[^>]+src\s*=\s*["']?\s*https?:|url\(\s*["']?https?:|background\s*=\s*["']?https?:)/i;
+export const REMOTE = /(<img[^>]+src\s*=\s*["']?\s*https?:|url\(\s*["']?https?:|background\s*=\s*["']?https?:)/i;
 
 function buildDoc(html, allowImages) {
   const remote = allowImages ? ' https: http:' : '';
@@ -14,7 +14,7 @@ function buildDoc(html, allowImages) {
 </head><body>${html}</body></html>`;
 }
 
-function HtmlBody({ html, allowImages }) {
+export function HtmlBody({ html, allowImages }) {
   const ref = useRef(null);
   const [h, setH] = useState(300);
   useEffect(() => {
@@ -25,6 +25,16 @@ function HtmlBody({ html, allowImages }) {
       try {
         const doc = frame.contentDocument;
         if (!doc) return;
+        // 本文のリンクは外部ブラウザで開く（スマホのWebViewは新しいウィンドウを開けないため、ここで受け取る）
+        if (!doc.__bsjLinks) {
+          doc.__bsjLinks = true;
+          doc.addEventListener('click', e => {
+            const a = e.target && e.target.closest && e.target.closest('a[href]');
+            if (!a) return;
+            const href = a.getAttribute('href') || '';
+            if (/^(https?|mailto):/i.test(href)) { e.preventDefault(); window.bsm.openExternal(href); }
+          });
+        }
         setH(Math.max(120, doc.documentElement.scrollHeight + 8));
         if (!ro && window.ResizeObserver) { ro = new ResizeObserver(() => setH(Math.max(120, doc.documentElement.scrollHeight + 8))); ro.observe(doc.body); }
       } catch (e) { /* noop */ }
@@ -41,12 +51,12 @@ function HtmlBody({ html, allowImages }) {
   );
 }
 
-function TextBody({ text }) {
+export function TextBody({ text }) {
   const parts = String(text || '').split(/(https?:\/\/[^\s<>「」（）()]+)/g);
   return (
     <div className="body-text">
       {parts.map((p, i) => (/^https?:\/\//.test(p)
-        ? <a key={i} href={p} target="_blank" rel="noreferrer" style={{ color: '#16181B' }}>{p}</a>
+        ? <a key={i} href={p} target="_blank" rel="noreferrer" style={{ color: '#16181B' }} onClick={e => { e.preventDefault(); window.bsm.openExternal(p); }}>{p}</a>
         : <React.Fragment key={i}>{p}</React.Fragment>))}
     </div>
   );

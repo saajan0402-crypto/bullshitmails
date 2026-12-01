@@ -43,7 +43,11 @@ async function sendMail(account, draft) {
     references: draft.references && draft.references.length ? draft.references : undefined
   };
   if (mail.to.length + mail.cc.length + mail.bcc.length === 0) throw new Error('宛先を入力してください');
-  const raw = await new MailComposer({ ...mail, attachments: (draft.attachments || []).map(p => ({ filename: path.basename(p), path: p })) }).compile().build();
+  // PC版はファイルの場所、スマホ版は中身（base64）を直接渡す
+  const attachments = (draft.attachments || []).map(a => (typeof a === 'string'
+    ? { filename: path.basename(a), path: a }
+    : { filename: a.name, content: Buffer.from(a.base64, 'base64') }));
+  const raw = await new MailComposer({ ...mail, attachments }).compile().build();
   const t = transportFor(account);
   try {
     await t.sendMail({ envelope: { from: account.email, to: [...mail.to, ...mail.cc, ...mail.bcc] }, raw });

@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { useBack } from '../back.js';
 import { IconX, IconTrash } from './Icons.jsx';
 import { parseDate, ymd, hm, toLocalISO, addDays } from '../cal.js';
 import { Swatches } from './ColorPicker.jsx';
@@ -25,6 +26,7 @@ function initialForm(event, calendars) {
 }
 
 export default function EventDialog({ event, calendars, onClose, onSaved, onDeleted }) {
+  useBack(() => { onClose(); return true; });
   const isNew = !event.id;
   const cal = calendars.find(c => c.id === event.calendarId);
   const readOnly = !isNew && (!cal || !cal.writable);

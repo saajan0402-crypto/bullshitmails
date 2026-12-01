@@ -32,6 +32,8 @@ class MailManager extends EventEmitter {
     const c = new AccountConnection(acc, { store: this.store, getRules: () => this.store.listRules() });
     for (const ev of ['status', 'new', 'mailbox', 'mailboxes']) c.on(ev, data => this.emit(ev, data));
     this.conns.set(id, c);
+    // 設定ファイルから読み込んだ直後など、パスワード未入力のアカウントは接続しない
+    if (!acc.password) { c.setState('needs-password'); return; }
     c.start();
   }
 
@@ -194,6 +196,34 @@ class MailManager extends EventEmitter {
       this.dedupeRules();
     }
     return { from: first && first.from, to: first && first.to, merged: done.some(x => x.merged), count: done.reduce((n, x) => n + x.count, 0) };
+  }
+
+  /** フォルダ名だけを変える（同じ階層のまま）。振り分けルールの移動先も書き換える */
+  async renameFolder(accountId, path, name) {
+    const leaf = String(name || '').trim();
+    if (!leaf) throw new Error('フォルダ名を入力してください');
+    let first = null;
+    const errors = [];
+    for (const c of this.targets(accountId)) {
+      const mb = c.mailboxes.find(m => m.path === path);
+      if (!mb) continue;
+      const d = mb.delimiter || '/';
+      if (leaf.includes(d)) { errors.push(`フォルダ名に「${d}」は使えません`); continue; }
+      const i = path.lastIndexOf(d);
+      const to = (i >= 0 ? path.slice(0, i + 1) : '') + leaf;
+      if (to === path) continue;
+      if (c.mailboxes.some(m => m.path === to)) { errors.push(`同じ階層に「${leaf}」がすでにあります`); continue; }
+      try { await c.renameFolder(path, to); if (!first) first = { from: path, to, d }; } catch (e) { errors.push(e.message); }
+    }
+    if (!first && errors.length) throw new Error(errors[0]);
+    if (first) {
+      const { from, to, d } = first;
+      for (const r of this.store.listRules()) {
+        if (r.folder === from) this.store.upsertRule({ ...r, folder: to });
+        else if (r.folder.startsWith(from + d)) this.store.upsertRule({ ...r, folder: to + r.folder.slice(from.length) });
+      }
+    }
+    return { from: first && first.from, to: first && first.to };
   }
 
   /** 統合で中身がまったく同じになったルールは1つにまとめる */

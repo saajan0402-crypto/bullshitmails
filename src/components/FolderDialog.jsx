@@ -1,8 +1,10 @@
 import React, { useState } from 'react';
+import { useBack } from '../back.js';
 import { folderDisplay } from '../util.js';
 
 // フォルダ削除の確認。どちらを消すかを選んでから実行する
 export default function FolderDialog({ folder, scopeLabel, ruleCount, onClose, onConfirm }) {
+  useBack(() => { onClose(); return true; });
   const [mode, setMode] = useState('mails');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');

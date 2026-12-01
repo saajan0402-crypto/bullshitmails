@@ -4,6 +4,8 @@ import { sinceText } from '../util.js';
 
 function overallStatus(accounts, statuses) {
   const list = accounts.map(a => ({ a, s: statuses[a.id] || {} }));
+  const pw = list.filter(x => x.s.state === 'needs-password');
+  if (pw.length) return { tone: 'bad', text: `${pw.map(x => x.a.label || x.a.email).join('・')} はパスワードの入力が必要です` };
   const bad = list.filter(x => x.s.state === 'error' || x.s.state === 'offline');
   if (bad.length) return { tone: 'bad', text: `${bad.map(x => x.a.label || x.a.email).join('・')} に接続できません` };
   if (list.some(x => !x.s.state || x.s.state === 'connecting' || x.s.state === 'idle')) return { tone: 'wait', text: '接続中…' };
@@ -19,8 +21,11 @@ export default function TopBar({ accounts, statuses, view, unseenTotal, onTab, r
 
   return (
     <header className="topbar">
-      <div className="logo" aria-label={mode === 'calendar' ? 'BullShitCalendars' : 'BullShitMails'}>
-        <span className="logo-word">Bull<span className="hl">Shit</span>{mode === 'calendar' ? 'Calendars' : 'Mails'}</span>
+      <div className="logo" aria-label={`BullShitJobs — ${mode === 'calendar' ? 'BullShitCalendars' : 'BullShitMails'}`}>
+        <span className="logo-stack">
+          <span className="logo-app">BullShit<b>Jobs</b></span>
+          <span className="logo-word">Bull<span className="hl">Shit</span>{mode === 'calendar' ? 'Calendars' : 'Mails'}</span>
+        </span>
         <span className="sticker">NO BS.</span>
       </div>
 

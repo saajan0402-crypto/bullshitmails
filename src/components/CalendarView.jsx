@@ -4,6 +4,8 @@ import CalendarSetup from './CalendarSetup.jsx';
 import { NotebookLoader, useDelayed } from './Loader.jsx';
 import ColorMenu from './ColorPicker.jsx';
 import { IconRefresh, IconPlus } from './Icons.jsx';
+import { useBack } from '../back.js';
+import { useLongPress, MobileHeader } from '../mobile/Mobile.jsx';
 import {
   DOW, addDays, addMinutes, startOfDay, startOfWeek, startOfMonth, sameDay, ymd, hm, toLocalISO, parseDate,
   viewRange, rangeTitle, textOn, layoutDay, allDayOn, eventsOnDay, EVENT_COLORS
@@ -45,6 +47,22 @@ function MiniMonth({ anchor, view, weekStart, onPick }) {
   );
 }
 
+function TouchEventBlock({ it, color, hourH, onOpen, onLong }) {
+  const ev = it.ev;
+  const lp = useLongPress(e => onLong(e, ev), () => onOpen(ev));
+  const top = it.top / 60 * hourH;
+  const h = Math.max((it.bottom - it.top) / 60 * hourH - 2, 16);
+  const w = 100 / it.cols;
+  const short = h < 34;
+  return (
+    <div className="cal-ev" role="button" tabIndex={0} {...lp}
+      style={{ top, height: h, left: `calc(${it.col * w}% + 1px)`, width: `calc(${w}% - 2px)`, background: color, color: textOn(color) }}>
+      <div className={'cal-ev-title' + (short ? ' one' : '')}>{ev.title}</div>
+      {!short && <div className="cal-ev-time">{hm(parseDate(ev.start))}〜{hm(parseDate(ev.end))}{ev.meetUrl ? ' ・Meet' : ''}</div>}
+    </div>
+  );
+}
+
 function EventBlock({ it, color, hourH, onPointerDown, onResizeDown, preview, onContextMenu }) {
   const ev = it.ev;
   const top = it.top / 60 * hourH;
@@ -65,7 +83,8 @@ function EventBlock({ it, color, hourH, onPointerDown, onResizeDown, preview, on
   );
 }
 
-function TimeGrid({ days, events, colorOf, writableOf, hourH, setHourH, onCreate, onOpen, onMove, onColorMenu }) {
+function TimeGrid({ days, events, colorOf, writableOf, hourH, setHourH, onCreate, onOpen, onMove, onColorMenu, touch }) {
+  const gutter = touch ? 40 : 56;
   const scrollRef = useRef(null);
   const colsRef = useRef(null);
   const [drag, setDrag] = useState(null);
@@ -97,6 +116,35 @@ function TimeGrid({ days, events, colorOf, writableOf, hourH, setHourH, onCreate
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
   }, [setHourH]);
+
+  // スマホ：2本指でつまんで拡大・縮小（指の間の時刻を基準に）
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el || !touch) return undefined;
+    let pinch = null;
+    const dist = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+    const start = e => {
+      if (e.touches.length !== 2) return;
+      const rect = el.getBoundingClientRect();
+      const y = (e.touches[0].clientY + e.touches[1].clientY) / 2 - rect.top;
+      pinch = { d: dist(e.touches), h: hRef.current, y, minute: (el.scrollTop + y) / hRef.current * 60 };
+    };
+    const move = e => {
+      if (!pinch || e.touches.length !== 2) return;
+      e.preventDefault();
+      const next = clamp(Math.round(pinch.h * dist(e.touches) / pinch.d), 24, 160);
+      if (next === hRef.current) return;
+      hRef.current = next;
+      setHourH(next);
+      requestAnimationFrame(() => { el.scrollTop = pinch ? pinch.minute / 60 * next - pinch.y : el.scrollTop; });
+    };
+    const end = e => { if (e.touches.length < 2) pinch = null; };
+    el.addEventListener('touchstart', start, { passive: true });
+    el.addEventListener('touchmove', move, { passive: false });
+    el.addEventListener('touchend', end);
+    el.addEventListener('touchcancel', end);
+    return () => { el.removeEventListener('touchstart', start); el.removeEventListener('touchmove', move); el.removeEventListener('touchend', end); el.removeEventListener('touchcancel', end); };
+  }, [touch, setHourH]);
 
   const pos = e => {
     const r = colsRef.current.getBoundingClientRect();
@@ -177,7 +225,7 @@ function TimeGrid({ days, events, colorOf, writableOf, hourH, setHourH, onCreate
 
   return (
     <div className="tg">
-      <div className="tg-head" style={{ gridTemplateColumns: `56px repeat(${days.length}, minmax(0, 1fr))` }}>
+      <div className="tg-head" style={{ gridTemplateColumns: `${gutter}px repeat(${days.length}, minmax(0, 1fr))` }}>
         <span />
         {days.map(d => (
           <div key={+d} className={'tg-day' + (sameDay(d, now) ? ' today' : '')}>
@@ -185,10 +233,11 @@ function TimeGrid({ days, events, colorOf, writableOf, hourH, setHourH, onCreate
           </div>
         ))}
       </div>
-      <div className="tg-allday" style={{ gridTemplateColumns: `56px repeat(${days.length}, minmax(0, 1fr))` }}>
+      <div className="tg-allday" style={{ gridTemplateColumns: `${gutter}px repeat(${days.length}, minmax(0, 1fr))` }}>
         <span className="tg-allday-label">終日</span>
         {days.map(d => (
-          <div key={+d} className="tg-allday-cell" onDoubleClick={() => onCreate({ start: ymd(d), end: ymd(addDays(d, 1)), allDay: true })}>
+          <div key={+d} className="tg-allday-cell" onDoubleClick={() => onCreate({ start: ymd(d), end: ymd(addDays(d, 1)), allDay: true })}
+            onClick={touch ? e => { if (e.target === e.currentTarget) onCreate({ start: ymd(d), end: ymd(addDays(d, 1)), allDay: true }); } : undefined}>
             {allDayOn(shown, d).map(ev => (
               <button key={ev.id} className="chip-ev" style={{ background: colorOf(ev), color: textOn(colorOf(ev)) }} onClick={() => onOpen(ev)} onContextMenu={e => onColorMenu(e, ev)} title={ev.title}>{ev.title}</button>
             ))}
@@ -196,15 +245,25 @@ function TimeGrid({ days, events, colorOf, writableOf, hourH, setHourH, onCreate
         ))}
       </div>
       <div className="tg-scroll" ref={scrollRef}>
-        <div className="tg-body" style={{ height: hourH * 24, gridTemplateColumns: `56px minmax(0, 1fr)` }}>
+        <div className="tg-body" style={{ height: hourH * 24, gridTemplateColumns: `${gutter}px minmax(0, 1fr)` }}>
           <div className="tg-gutter">
             {hours.map(h => <span key={h} style={{ top: h * hourH }}>{h === 0 ? '' : `${h}:00`}</span>)}
           </div>
           <div className="tg-cols" ref={colsRef} style={{ gridTemplateColumns: `repeat(${days.length}, minmax(0, 1fr))`, backgroundSize: `100% ${hourH}px` }}>
             {days.map((d, di) => (
-              <div key={+d} className={'tg-col' + (sameDay(d, now) ? ' today' : '')} onPointerDown={e => { if (e.button === 0 && e.target === e.currentTarget) startDrag('create')(e); }}>
+              <div key={+d} className={'tg-col' + (sameDay(d, now) ? ' today' : '')}
+                onPointerDown={touch ? undefined : e => { if (e.button === 0 && e.target === e.currentTarget) startDrag('create')(e); }}
+                onClick={touch ? e => {
+                  if (e.target !== e.currentTarget) return;
+                  const r = e.currentTarget.getBoundingClientRect();
+                  const s = addMinutes(startOfDay(d), Math.floor(clamp((e.clientY - r.top) / hourH * 60, 0, 23.5 * 60) / 30) * 30);
+                  onCreate({ start: toLocalISO(s), end: toLocalISO(addMinutes(s, 60)), allDay: false });
+                } : undefined}>
                 {sel && sel.day === di && <div className="tg-sel" style={{ top: sel.a / 60 * hourH, height: Math.max((sel.b - sel.a) / 60 * hourH, 6) }}>{`${hm(addMinutes(startOfDay(d), sel.a))}〜${hm(addMinutes(startOfDay(d), sel.b))}`}</div>}
-                {layoutDay(shown, d).map(it => (
+                {touch && layoutDay(shown, d).map(it => (
+                  <TouchEventBlock key={it.ev.id} it={it} color={colorOf(it.ev)} hourH={hourH} onOpen={onOpen} onLong={onColorMenu} />
+                ))}
+                {!touch && layoutDay(shown, d).map(it => (
                   <EventBlock key={it.ev.id + (it.ev._preview ? 'p' : '')} it={it} color={colorOf(it.ev)} hourH={hourH} preview={it.ev._preview}
                     onPointerDown={startDrag('move', it.ev)} onContextMenu={e => onColorMenu(e, it.ev)}
                     onResizeDown={writableOf(it.ev) ? startDrag('resize', it.ev) : null} />
@@ -219,7 +278,7 @@ function TimeGrid({ days, events, colorOf, writableOf, hourH, setHourH, onCreate
   );
 }
 
-function MonthGrid({ anchor, weekStart, events, colorOf, rowH, setRowH, onOpen, onDay, onCreate, onColorMenu }) {
+function MonthGrid({ anchor, weekStart, events, colorOf, rowH, setRowH, onOpen, onDay, onCreate, onColorMenu, touch }) {
   const ref = useRef(null);
   const start = startOfWeek(startOfMonth(anchor), weekStart);
   const today = new Date();
@@ -248,10 +307,11 @@ function MonthGrid({ anchor, weekStart, events, colorOf, rowH, setRowH, onOpen, 
           const list = eventsOnDay(events, d);
           return (
             <div key={i} className={'mg-cell' + (d.getMonth() !== anchor.getMonth() ? ' out' : '')}
+              onClick={touch ? () => onDay(d) : undefined}
               onDoubleClick={e => { if (e.target === e.currentTarget) onCreate({ start: toLocalISO(addMinutes(startOfDay(d), 600)), end: toLocalISO(addMinutes(startOfDay(d), 660)), allDay: false }); }}>
               <button className={'mg-num' + (sameDay(d, today) ? ' today' : '')} onClick={() => onDay(d)} aria-label={`${d.getMonth() + 1}月${d.getDate()}日を日表示`}>{d.getDate()}</button>
               {list.slice(0, maxChips).map(ev => (
-                <button key={ev.id + ymd(d)} className={'mg-ev' + (ev.allDay ? ' allday' : '')} onClick={() => onOpen(ev)} onContextMenu={e => onColorMenu(e, ev)} title={ev.title}
+                <button key={ev.id + ymd(d)} className={'mg-ev' + (ev.allDay ? ' allday' : '')} onClick={e => { e.stopPropagation(); if (touch) onDay(d); else onOpen(ev); }} onContextMenu={e => onColorMenu(e, ev)} title={ev.title}
                   style={ev.allDay ? { background: colorOf(ev), color: textOn(colorOf(ev)) } : undefined}>
                   {!ev.allDay && <span className="dot" style={{ background: colorOf(ev), width: 7, height: 7 }} />}
                   {!ev.allDay && <span className="t">{hm(parseDate(ev.start))}</span>}{ev.title}
@@ -266,16 +326,19 @@ function MonthGrid({ anchor, weekStart, events, colorOf, rowH, setRowH, onOpen, 
   );
 }
 
-export default function CalendarView({ settings, status, onStatus, sideWidth, showToast }) {
+export default function CalendarView({ settings, status, onStatus, sideWidth, showToast, mobile, theme, onTheme }) {
   const weekStart = Number(settings.weekStart || 0);
-  const [view, setView] = useState(() => load('bsm.calView', 'week'));
+  const VIEW_KEY = mobile ? 'bsm.calViewM' : 'bsm.calView';
+  const [view, setView] = useState(() => load(VIEW_KEY, mobile ? '3day' : 'week'));
+  const [calPanel, setCalPanel] = useState(false);
+  useBack(() => { setCalPanel(false); return true; }, !!(mobile && calPanel));
   const [anchor, setAnchor] = useState(() => new Date());
   const [calendars, setCalendars] = useState([]);
   const [events, setEvents] = useState([]);
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState('');
   const [hourH, setHourHRaw] = useState(() => load('bsm.calHourH', 48));
-  const [rowH, setRowHRaw] = useState(() => load('bsm.calRowH', 120));
+  const [rowH, setRowHRaw] = useState(() => load(mobile ? 'bsm.calRowHM' : 'bsm.calRowH', mobile ? 96 : 120));
   const [dialog, setDialog] = useState(null);
   const hidden = useMemo(() => new Set(status.hidden || []), [status.hidden]);
   const connected = status.connected && !status.needsReauth;
@@ -283,8 +346,8 @@ export default function CalendarView({ settings, status, onStatus, sideWidth, sh
   const reqId = useRef(0);
 
   const setHourH = useCallback(v => { setHourHRaw(v); save('bsm.calHourH', v); }, []);
-  const setRowH = useCallback(v => { setRowHRaw(v); save('bsm.calRowH', v); }, []);
-  useEffect(() => { save('bsm.calView', view); }, [view]);
+  const setRowH = useCallback(v => { setRowHRaw(v); save(mobile ? 'bsm.calRowHM' : 'bsm.calRowH', v); }, [mobile]);
+  useEffect(() => { save(VIEW_KEY, view); }, [view, VIEW_KEY]);
 
   useEffect(() => {
     if (!connected) return;
@@ -316,7 +379,7 @@ export default function CalendarView({ settings, status, onStatus, sideWidth, sh
   // キーボード：T 今日 / ← → 前後 / D W M 表示切替 / N 新規
   useEffect(() => {
     const onKey = e => {
-      if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || dialog) return;
+      if (mobile || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || dialog) return;
       if (e.key === 't') setAnchor(new Date());
       else if (e.key === 'ArrowLeft') step(-1);
       else if (e.key === 'ArrowRight') step(1);
@@ -357,11 +420,11 @@ export default function CalendarView({ settings, status, onStatus, sideWidth, sh
   const shown = events.filter(ev => !hidden.has(ev.calendarId));
 
   function step(n) {
-    setAnchor(a => (view === 'day' ? addDays(a, n) : view === 'week' ? addDays(a, 7 * n) : new Date(a.getFullYear(), a.getMonth() + n, 1)));
+    setAnchor(a => (view === 'day' ? addDays(a, n) : view === '3day' ? addDays(a, 3 * n) : view === 'week' ? addDays(a, 7 * n) : new Date(a.getFullYear(), a.getMonth() + n, 1)));
   }
   function newEvent(times) {
     const base = new Date(); base.setMinutes(base.getMinutes() < 30 ? 30 : 60, 0, 0);
-    const day = view === 'day' || !(new Date() >= rs && new Date() < re) ? (() => { const d = new Date(rs); d.setHours(10, 0, 0, 0); return d; })() : base;
+    const day = view === 'day' || (view === '3day' && !sameDay(rs, new Date())) || !(new Date() >= rs && new Date() < re) ? (() => { const d = new Date(rs); d.setHours(10, 0, 0, 0); return d; })() : base;
     setDialog(times || { start: toLocalISO(day), end: toLocalISO(addMinutes(day, 60)), allDay: false });
   }
 
@@ -380,7 +443,8 @@ export default function CalendarView({ settings, status, onStatus, sideWidth, sh
 
   if (!connected) {
     return (
-      <div className="cal-main">
+      <div className={'cal-main' + (mobile ? ' m-cal-setup' : '')}>
+        {mobile && <MobileHeader mode="calendar" theme={theme} onTheme={onTheme} />}
         <div className="card cal-setup">
           <div className="dialog-title"><h2>Googleカレンダーをつなぐ</h2><span className="marker-sticker">Plug it in.</span></div>
           <p className="sub">Gmail のカレンダーをこの画面で見たり、予定を作ったりできるようにします。最初の1回だけ準備が必要です。</p>
@@ -390,7 +454,91 @@ export default function CalendarView({ settings, status, onStatus, sideWidth, sh
     );
   }
 
-  const days = view === 'day' ? [startOfDay(anchor)] : Array.from({ length: 7 }, (_, i) => addDays(rs, i));
+  const days = view === 'day' ? [startOfDay(anchor)] : Array.from({ length: view === '3day' ? 3 : 7 }, (_, i) => addDays(rs, i));
+
+  const eventDialog = dialog && (
+    <EventDialog
+      event={dialog} calendars={calendars}
+      onClose={() => setDialog(null)}
+      onSaved={(saved, isNew) => {
+        setDialog(null);
+        setEvents(list => (isNew ? [...list, saved] : list.map(x => (x.id === saved.id && x.calendarId === saved.calendarId ? saved : x))));
+        showToast(isNew ? `「${saved.title}」を作成しました` : `「${saved.title}」を保存しました`);
+        setTimeout(reload, 800);
+      }}
+      onDeleted={ev => { setDialog(null); setEvents(list => list.filter(x => !(x.id === ev.id && x.calendarId === ev.calendarId))); showToast(`「${ev.title}」を削除しました`); }}
+    />
+  );
+  const colorMenuEl = colorMenu && (
+    <ColorMenu x={colorMenu.x} y={colorMenu.y} event={colorMenu.ev} calendarColor={calColor(colorMenu.ev)}
+      onPick={id => changeColor(colorMenu.ev, id)} onEdit={() => setDialog(colorMenu.ev)} onClose={() => setColorMenu(null)} />
+  );
+
+  if (mobile) {
+    // ---- スマホ版：3日表示が基本・左右スワイプで前後・2本指で拡大縮小 ----
+    const mTitle = view === 'month' || view === 'week' || view === '3day'
+      ? `${rs.getFullYear()}年${(view === 'month' ? anchor : rs).getMonth() + 1}月`
+      : `${anchor.getMonth() + 1}月${anchor.getDate()}日（${DOW[anchor.getDay()]}）`;
+    return (
+      <div className="m-cal">
+        <MobileHeader mode="calendar" theme={theme} onTheme={onTheme}>
+          <button className="m-today" onClick={() => setAnchor(new Date())}>今日</button>
+        </MobileHeader>
+        <div className="m-cal-bar">
+          <button className="m-icon-btn sm" aria-label="前へ" onClick={() => step(-1)}>‹</button>
+          <h2 className="m-cal-title">{mTitle}</h2>
+          <button className="m-icon-btn sm" aria-label="次へ" onClick={() => step(1)}>›</button>
+          <div className="spacer" />
+          <div className="m-seg" role="group" aria-label="表示切替">
+            {[['day', '日'], ['3day', '3日'], ['week', '週'], ['month', '月']].map(([k, l]) => <button key={k} className={view === k ? 'on' : ''} aria-pressed={view === k} onClick={() => setView(k)}>{l}</button>)}
+          </div>
+        </div>
+        {err && <div className="m-banner bad">{err}</div>}
+        <div className={'cal-body m-cal-body v-' + view}
+          onTouchStart={e => { if (e.touches.length === 1) e.currentTarget._sw = { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now() }; else e.currentTarget._sw = null; }}
+          onTouchEnd={e => {
+            const sw = e.currentTarget._sw; e.currentTarget._sw = null;
+            if (!sw || !e.changedTouches[0]) return;
+            const dx = e.changedTouches[0].clientX - sw.x, dy = e.changedTouches[0].clientY - sw.y;
+            if (Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy) * 1.6 && Date.now() - sw.t < 600) step(dx < 0 ? 1 : -1);
+          }}>
+          {showLoader && <div className="list-loading"><NotebookLoader /></div>}
+          {view === 'month'
+            ? <MonthGrid touch anchor={anchor} weekStart={weekStart} events={shown} colorOf={colorOf} rowH={rowH} setRowH={setRowH}
+                onOpen={ev => setDialog(ev)} onDay={d => { setAnchor(d); setView('day'); }} onCreate={t => newEvent(t)} onColorMenu={openColorMenu} />
+            : <TimeGrid touch days={days} events={shown} colorOf={colorOf} writableOf={writableOf} hourH={hourH} setHourH={setHourH}
+                onCreate={t => newEvent(t)} onOpen={ev => setDialog(ev)} onMove={moveEvent} onColorMenu={openColorMenu} />}
+        </div>
+        <div className="m-cal-foot">
+          <button className="m-chip-btn" onClick={() => setCalPanel(true)}>表示するカレンダー</button>
+          <button className="m-icon-btn sm" aria-label="予定を再読み込み" onClick={reload}><IconRefresh size={17} /></button>
+        </div>
+        <button className="m-fab" onClick={() => newEvent()}><IconPlus size={20} />予定</button>
+        {calPanel && (
+          <div className="m-sheet-overlay" onClick={() => setCalPanel(false)}>
+            <div className="m-sheet" onClick={e => e.stopPropagation()}>
+              <div className="m-sheet-grip" />
+              <div className="m-sheet-title">表示するカレンダー</div>
+              <div className="m-sheet-items">
+                {calendars.map(c => (
+                  <label key={c.id} className="m-sheet-item">
+                    <input type="checkbox" checked={!hidden.has(c.id)} style={{ accentColor: c.color, width: 20, height: 20 }}
+                      onChange={async e => { const next = e.target.checked ? [...hidden].filter(x => x !== c.id) : [...hidden, c.id]; onStatus({ ...status, hidden: await api.gcal.setHidden(next) }); }} />
+                    <span className="m-sheet-label">{c.name}</span>
+                    {!c.writable && <small>閲覧のみ</small>}
+                  </label>
+                ))}
+              </div>
+              <div className="m-sheet-note">{status.email}</div>
+            </div>
+          </div>
+        )}
+        {colorMenuEl}
+        {eventDialog}
+      </div>
+    );
+  }
+
   return (
     <div className="cal-main">
       <aside className="cal-side" style={{ width: sideWidth }}>
@@ -436,24 +584,8 @@ export default function CalendarView({ settings, status, onStatus, sideWidth, sh
         </div>
       </section>
 
-      {colorMenu && (
-        <ColorMenu x={colorMenu.x} y={colorMenu.y} event={colorMenu.ev} calendarColor={calColor(colorMenu.ev)}
-          onPick={id => changeColor(colorMenu.ev, id)} onEdit={() => setDialog(colorMenu.ev)} onClose={() => setColorMenu(null)} />
-      )}
-
-      {dialog && (
-        <EventDialog
-          event={dialog} calendars={calendars}
-          onClose={() => setDialog(null)}
-          onSaved={(saved, isNew) => {
-            setDialog(null);
-            setEvents(list => (isNew ? [...list, saved] : list.map(x => (x.id === saved.id && x.calendarId === saved.calendarId ? saved : x))));
-            showToast(isNew ? `「${saved.title}」を作成しました` : `「${saved.title}」を保存しました`);
-            setTimeout(reload, 800);
-          }}
-          onDeleted={ev => { setDialog(null); setEvents(list => list.filter(x => !(x.id === ev.id && x.calendarId === ev.calendarId))); showToast(`「${ev.title}」を削除しました`); }}
-        />
-      )}
+      {colorMenuEl}
+      {eventDialog}
     </div>
   );
 }

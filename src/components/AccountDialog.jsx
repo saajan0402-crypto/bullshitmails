@@ -1,9 +1,11 @@
 import React, { useState } from 'react';
+import { useBack } from '../back.js';
 import { COLORS } from '../util.js';
 
 const api = window.bsm;
 
-export default function AccountDialog({ account, existing, onClose, onSaved }) {
+export default function AccountDialog({ account, existing, needsPassword, onClose, onSaved }) {
+  useBack(() => { if (existing.length > 0) onClose(); return true; });
   const editing = !!account;
   const [f, setF] = useState(() => account ? {
     ...account, password: '',
@@ -47,7 +49,7 @@ export default function AccountDialog({ account, existing, onClose, onSaved }) {
 
   async function save() {
     setErr('');
-    if (!f.email || (!editing && !f.password)) { setErr('メールアドレスとパスワードを入力してください'); return; }
+    if (!f.email || ((!editing || needsPassword) && !f.password)) { setErr('メールアドレスとパスワードを入力してください'); return; }
     if (!f.imapHost || !f.smtpHost) { setErr('サーバー名が未入力です（詳細設定で入力できます）'); setAdvanced(true); return; }
     setBusy(true);
     try {
@@ -68,7 +70,7 @@ export default function AccountDialog({ account, existing, onClose, onSaved }) {
       <div className="dialog" role="dialog" aria-modal="true" aria-label="アカウント">
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           <div className="dialog-title"><h2>{editing ? 'アカウントを編集' : 'アカウントを追加'}</h2><span className="marker-sticker">Plug it in.</span></div>
-          <p className="sub">メールアドレスを入れると、サーバーを自動で探します。</p>
+          <p className="sub">{needsPassword ? '設定ファイルから読み込んだアカウントです。パスワードを入れると受信を始めます（パスワードは設定ファイルに入れていません）。' : 'メールアドレスを入れると、サーバーを自動で探します。'}</p>
         </div>
 
         <div className="field">
@@ -79,8 +81,8 @@ export default function AccountDialog({ account, existing, onClose, onSaved }) {
         {detect && <div className={'detected' + (detect.ok ? ' ok' : '')}>{detect.text}</div>}
 
         <div className="field">
-          <label htmlFor="a-pass">{isGmail ? 'アプリパスワード（16文字）' : 'パスワード'}{editing && '（変更するときだけ入力）'}</label>
-          <input id="a-pass" type="password" value={f.password} onChange={e => set({ password: e.target.value })} autoComplete="new-password" />
+          <label htmlFor="a-pass">{isGmail ? 'アプリパスワード（16文字）' : 'パスワード'}{editing && !needsPassword && '（変更するときだけ入力）'}</label>
+          <input id="a-pass" type="password" autoFocus={!!needsPassword} value={f.password} onChange={e => set({ password: e.target.value })} autoComplete="new-password" />
           {isGmail && (
             <span className="hint">
               Gmail は通常のパスワードではなく「アプリパスワード」を使います（2段階認証が必要）。

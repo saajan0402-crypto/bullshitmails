@@ -69,7 +69,7 @@ class AccountConnection extends EventEmitter {
       auth: { user: a.username || a.email, pass: a.password },
       logger: false,
       maxIdleTime: 4 * 60 * 1000,
-      clientInfo: { name: 'BullShitMails' },
+      clientInfo: { name: 'BullShitJobs' },
       tls: { minVersion: 'TLSv1.2' }
     });
   }

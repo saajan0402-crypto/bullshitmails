@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { useBack } from '../back.js';
 import { IconClip, IconX } from './Icons.jsx';
 import { fmtSize } from '../util.js';
 
@@ -27,7 +28,8 @@ export default function Compose({ draft, accounts, onClose, onSent }) {
     if (!d.subject.trim() && !window.confirm('件名が空です。このまま送信しますか？')) return;
     setBusy(true);
     try {
-      await api.send(d.accountId, { ...d, attachments: files.map(f => f.path) });
+      // PC版はファイルの場所、スマホ版は中身（base64）を渡す
+      await api.send(d.accountId, { ...d, attachments: files.map(f => (f.base64 ? { name: f.name, base64: f.base64 } : f.path)) });
       onSent();
     } catch (e) { setErr(e.message); setBusy(false); }
   }
@@ -36,6 +38,7 @@ export default function Compose({ draft, accounts, onClose, onSent }) {
     if (dirty && !window.confirm('書きかけのメールを破棄しますか？')) return;
     onClose();
   }
+  useBack(() => { close(); return true; });
 
   return (
     <div className="overlay" onMouseDown={e => e.target === e.currentTarget && close()}>
@@ -73,7 +76,7 @@ export default function Compose({ draft, accounts, onClose, onSent }) {
         {files.length > 0 && (
           <div className="attachments">
             {files.map((f, i) => (
-              <span key={f.path} className="att"><IconClip size={14} /><span>{f.name}</span><small>{fmtSize(f.size)}</small>
+              <span key={f.path || f.name + i} className="att"><IconClip size={14} /><span>{f.name}</span><small>{fmtSize(f.size)}</small>
                 <button className="linkish" aria-label={`${f.name} を外す`} onClick={() => setFiles(fs => fs.filter((_, j) => j !== i))}><IconX size={12} /></button>
               </span>
             ))}
@@ -81,7 +84,7 @@ export default function Compose({ draft, accounts, onClose, onSent }) {
         )}
         <div className="dialog-foot">
           {err && <span className="err">{err}</span>}
-          <button className="btn-ghost" onClick={async () => { const picked = await api.pickFiles(); setFiles(fs => [...fs, ...picked.filter(p => !fs.some(f => f.path === p.path))]); }}>
+          <button className="btn-ghost" onClick={async () => { const picked = await api.pickFiles(); setFiles(fs => [...fs, ...picked.filter(p => !fs.some(f => (f.path || f.name) === (p.path || p.name)))]); }}>
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><IconClip size={15} />添付</span>
           </button>
           <button className="btn-primary" onClick={send} disabled={busy} title="Ctrl+Enter で送信">{busy ? '送信中…' : '送信'}</button>

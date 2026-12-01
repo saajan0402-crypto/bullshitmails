@@ -1,0 +1,12 @@
+{
+  "appId": "com.pandy.bullshitjobs",
+  "appName": "BullShitJobs",
+  "webDir": "dist-mobile",
+  "android": {
+    "backgroundColor": "#F6F6F3"
+  },
+  "plugins": {
+    "Nodejs": { "nodeDir": "nodejs", "startMode": "auto" },
+    "SystemBars": { "insetsHandling": "native" }
+  }
+}

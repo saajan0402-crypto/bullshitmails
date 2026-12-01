@@ -71,7 +71,7 @@ class GoogleCalendar extends EventEmitter {
         if (url.pathname !== '/') { res.writeHead(404); res.end(); return; }
         const done = (ok, msg) => {
           res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-          res.end(`<!doctype html><meta charset="utf-8"><title>BullShitMails</title><body style="font-family:sans-serif;padding:48px;background:#F6F6F3;color:#16181B"><h2>${ok ? 'ログインできました' : 'ログインできませんでした'}</h2><p>${msg}</p><p>このタブは閉じて、BullShitMails に戻ってください。</p></body>`);
+          res.end(`<!doctype html><meta charset="utf-8"><title>BullShitJobs</title><body style="font-family:sans-serif;padding:48px;background:#F6F6F3;color:#16181B"><h2>${ok ? 'ログインできました' : 'ログインできませんでした'}</h2><p>${msg}</p><p>このタブは閉じて、BullShitJobs に戻ってください。</p></body>`);
         };
         if (url.searchParams.get('state') !== state) { done(false, '確認用の値が一致しません。もう一度お試しください。'); return; }
         const err = url.searchParams.get('error');

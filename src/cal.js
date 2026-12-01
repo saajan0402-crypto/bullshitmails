@@ -23,6 +23,7 @@ export const parseDate = s => (/^\d{4}-\d{2}-\d{2}$/.test(s) ? new Date(s + 'T00
 export function viewRange(view, anchor, weekStart) {
   if (view === 'day') { const s = startOfDay(anchor); return [s, addDays(s, 1)]; }
   if (view === 'month') { const s = startOfWeek(startOfMonth(anchor), weekStart); return [s, addDays(s, 42)]; }
+  if (view === '3day') { const s = startOfDay(anchor); return [s, addDays(s, 3)]; }
   const s = startOfWeek(anchor, weekStart); return [s, addDays(s, 7)];
 }
 

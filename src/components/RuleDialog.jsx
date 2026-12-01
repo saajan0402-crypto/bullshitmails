@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useBack } from '../back.js';
 import { folderColor, folderDisplay, stripRe } from '../util.js';
 
 const api = window.bsm;
@@ -27,6 +28,7 @@ function initialConds(seed, rule) {
 }
 
 export default function RuleDialog({ seed, rule, accounts, mailboxes, rules, onClose, onSaved }) {
+  useBack(() => { onClose(); return true; });
   const [conds, setConds] = useState(() => initialConds(seed, rule));
   const [match, setMatch] = useState(rule ? rule.match : 'all');
   const seedAccount = seed ? seed.accountId : rule && rule.accountIds && rule.accountIds[0];

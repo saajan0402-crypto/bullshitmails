@@ -1,4 +1,8 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
+import { useBack } from '../back.js';
+import { MOBILE, NATIVE } from '../platform.js';
+
+const api = window.bsm;
 import { IconX, IconUp, IconDown } from './Icons.jsx';
 import { folderColor, folderDisplay, sinceText } from '../util.js';
 import CalendarSetup from './CalendarSetup.jsx';
@@ -15,6 +19,14 @@ function Switch({ checked, onChange, label }) {
 }
 
 function updateText(u, packaged) {
+  if (NATIVE) {
+    if (!u) return '';
+    if (u.state === 'available') return `v${u.version} が出ています。ダウンロードしてインストールしてください`;
+    if (u.state === 'checking') return '新しいバージョンを確認しています…';
+    if (u.state === 'latest') return '最新バージョンです';
+    if (u.state === 'error') return `確認できませんでした：${u.message || ''}`;
+    return '起動時に新しいバージョンを確認します';
+  }
   if (!packaged) return '開発版のため自動更新はオフです';
   if (!u) return '';
   switch (u.state) {
@@ -29,10 +41,63 @@ function updateText(u, packaged) {
 
 function stateText(s) {
   if (!s) return '未接続';
-  return { online: `接続中・${s.lastChecked ? sinceText(s.lastChecked) + 'に確認' : ''}`, connecting: '接続しています…', offline: '切断（再接続を試みています）', error: 'エラー', idle: '待機中' }[s.state] || s.state;
+  return { online: `接続中・${s.lastChecked ? sinceText(s.lastChecked) + 'に確認' : ''}`, connecting: '接続しています…', offline: '切断（再接続を試みています）', error: 'エラー', idle: '待機中', 'needs-password': 'パスワードの入力が必要です（「編集」から入力）' }[s.state] || s.state;
+}
+
+// 設定の書き出し・読み込み（パスワードやGoogleのシークレットは入れない）
+function ConfigCard({ onImported }) {
+  const [msg, setMsg] = useState('');
+  async function doExport() {
+    setMsg('');
+    try { const r = await api.exportConfig(); if (r) setMsg(`書き出しました：アカウント ${r.accounts} 件・ルール ${r.rules} 件${r.path ? `（${r.path}）` : ''}`); } catch (e) { setMsg(`書き出せませんでした：${e.message}`); }
+  }
+  async function doImport() {
+    setMsg('');
+    try {
+      const r = await api.importConfig();
+      if (!r) return;
+      setMsg(`読み込みました：アカウント ${r.accountCount} 件・ルール ${r.ruleCount} 件${r.needsPassword ? '。各アカウントのパスワードを入れてください' : ''}`);
+      if (onImported) onImported(r);
+    } catch (e) { setMsg(`読み込めませんでした：${e.message}`); }
+  }
+  return (
+    <div className="row-card wrap">
+      <div className="grow">
+        <b>設定の書き出し・読み込み</b>
+        <small>{MOBILE ? 'PC版で書き出したファイルを読み込むと、アカウント・振り分けルール・表示設定を引き継げます。' : 'スマホ版に引き継ぐためのファイルを作ります。'}パスワードとGoogleのシークレットは含めません。</small>
+        {msg && <small className="ok-text">{msg}</small>}
+      </div>
+      <div className="row-actions">
+        <button className="btn" onClick={doExport}>書き出す</button>
+        <button className="btn" onClick={doImport}>読み込む</button>
+      </div>
+    </div>
+  );
+}
+
+// スマホ：アプリを閉じても受信を続ける（常駐）の状態
+function BackgroundCard() {
+  const [st, setSt] = useState(null);
+  const refresh = () => api.native.status().then(setSt).catch(() => {});
+  useEffect(() => { refresh(); const t = setInterval(refresh, 3000); return () => clearInterval(t); }, []);
+  if (!st) return null;
+  return (
+    <div className="row-card wrap">
+      <div className="grow">
+        <b>アプリを閉じても受信を続ける</b>
+        <small>通知欄に「受信待機中」を出したまま接続を保ちます。認証コードがすぐ届きます。</small>
+        <small>{st.service ? '● 常駐中' : '○ 停止中'}{st.notifications ? '' : '・通知が許可されていません'}{st.batteryExempt ? '・電池の最適化：対象外' : '・電池の最適化：対象（遅れることがあります）'}</small>
+      </div>
+      <div className="row-actions">
+        {!st.notifications && <button className="btn" onClick={() => api.native.requestNotifications().then(refresh)}>通知を許可</button>}
+        {!st.batteryExempt && <button className="btn" onClick={() => api.native.requestBatteryExemption().then(refresh)}>最適化の対象から外す</button>}
+      </div>
+    </div>
+  );
 }
 
 export default function Settings(p) {
+  useBack(() => { p.onClose(); return true; });
   const { tab, onTab, accounts, statuses, rules, settings } = p;
   const accName = id => { const a = accounts.find(x => x.id === id); return a ? a.label || a.email : '(削除済み)'; };
 
@@ -108,9 +173,9 @@ export default function Settings(p) {
                 {[[0, '日曜'], [1, '月曜']].map(([v, l]) => <button key={v} className={Number(settings.weekStart || 0) === v ? 'on' : ''} onClick={() => p.onSettings({ weekStart: v })}>{l}</button>)}
               </div>
             </div>
-            <div className="detected" style={{ fontSize: 12 }}>
+            {!MOBILE && <div className="detected" style={{ fontSize: 12 }}>
               カレンダー画面のショートカット：T 今日 ／ ← → 前・次 ／ D 日・W 週・M 月 ／ N 新しい予定 ／ Ctrl＋ホイール 拡大・縮小 ／ 空いている時間をドラッグで予定作成・予定をドラッグで移動・下端で長さ変更
-            </div>
+            </div>}
           </div>
         )}
 
@@ -118,27 +183,33 @@ export default function Settings(p) {
           <div className="section">
             {[
               ['showPreview', '一覧に本文の書き出しを表示', 'オフにすると、一覧は件名と差出人だけのすっきり表示になります（認証コードは常に表示）'],
-              ['notifications', 'デスクトップ通知', '新着メールを通知します'],
+              ['notifications', MOBILE ? '通知' : 'デスクトップ通知', '新着メールを通知します'],
               ['autoCopyOtp', '認証コードを自動でコピー', 'ワンタイムパスワードのメールが届いたら、コードをクリップボードに入れます'],
               ['loadRemoteImages', '外部の画像をいつも表示', 'オフにすると開封の追跡を防げます（メールごとに表示もできます）'],
-              ['minimizeToTray', '×で閉じてもトレイで受信を続ける', 'オンのままがおすすめ（認証コードをすぐ受け取れます）'],
-              ['launchAtLogin', 'Windows 起動時に自動で起動', 'トレイに常駐した状態で起動します']
+              ...(MOBILE ? [] : [
+                ['minimizeToTray', '×で閉じてもトレイで受信を続ける', 'オンのままがおすすめ（認証コードをすぐ受け取れます）'],
+                ['launchAtLogin', 'Windows 起動時に自動で起動', 'トレイに常駐した状態で起動します']
+              ])
             ].map(([k, t, d]) => (
               <div key={k} className="row-card">
                 <div className="grow"><b>{t}</b><small>{d}</small></div>
                 <Switch checked={!!settings[k]} onChange={v => p.onSettings({ [k]: v })} label={t} />
               </div>
             ))}
-            <div className="detected" style={{ marginTop: 8 }}>
-              ショートカット：F5 受信を確認 ／ Ctrl+N 新規メール ／ ↑↓ 移動 ／ E アーカイブ ／ Delete 削除 ／ R 返信 ／ Ctrl+Enter 送信
-            </div>
+            {NATIVE && <BackgroundCard />}
+            <ConfigCard onImported={p.onImported} />
+            {!MOBILE && (
+              <div className="detected" style={{ marginTop: 8 }}>
+                ショートカット：F5 受信を確認 ／ Ctrl+N 新規メール ／ ↑↓ 移動 ／ E アーカイブ ／ Delete 削除 ／ R 返信 ／ Ctrl+Enter 送信
+              </div>
+            )}
             <div className="row-card">
               <div className="grow">
-                <b>BullShitMails v{p.version}</b>
+                <b>BullShitJobs v{p.version}</b>
                 <small>{updateText(p.update, p.packaged)}</small>
               </div>
-              {p.update && p.update.state === 'ready'
-                ? <button className="btn-sticker" onClick={p.onInstallUpdate}>再起動して更新</button>
+              {p.update && (p.update.state === 'ready' || p.update.state === 'available')
+                ? <button className="btn-sticker" onClick={p.onInstallUpdate}>{p.update.state === 'available' ? 'ダウンロード' : '再起動して更新'}</button>
                 : <button className="btn" onClick={p.onCheckUpdate} disabled={!p.packaged || (p.update && ['checking', 'downloading'].includes(p.update.state))}>更新を確認</button>}
             </div>
           </div>

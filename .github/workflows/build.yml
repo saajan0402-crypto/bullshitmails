@@ -1,9 +1,17 @@
-name: Build Windows
+name: Build & Release (Windows + Android)
 
 # Actions タブの「Run workflow」で実行すると、package.json の version で
-# Windows インストーラーを作り、GitHub Releases（v<version>）に公開する
+#   ・Windows インストーラー（自動更新つき）
+#   ・Android アプリ（APK。スマホに直接インストール）
+# を作り、GitHub Releases（v<version>）に公開する
 on:
   workflow_dispatch:
+    inputs:
+      target:
+        description: '作るもの'
+        type: choice
+        options: [all, windows, android]
+        default: all
   push:
     tags: ['v*']
 
@@ -11,7 +19,29 @@ permissions:
   contents: write
 
 jobs:
+  # 先にリリースを1つだけ作る（WindowsとAndroidが同時に作って二重にならないように）
+  release:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.v.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        run: echo "tag=v$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          V: ${{ steps.v.outputs.tag }}
+        run: |
+          if ! gh release view "$V" >/dev/null 2>&1; then
+            gh release create "$V" --target "$GITHUB_SHA" --title "$V" --notes "BullShitJobs $V（BullShitMails + BullShitCalendars）
+          - Windows：BullShitJobs-Setup-*.exe（インストール後は自動更新）
+          - Android：BullShitJobs-*.apk（スマホのブラウザでダウンロードしてインストール）"
+          fi
+
   windows:
+    needs: release
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.target != 'android' }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -20,16 +50,9 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npm run build:renderer
-      - name: Create the GitHub release first (so parallel uploads land in one release)
-        shell: bash
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          V="v$(node -p "require('./package.json').version")"
-          if ! gh release view "$V" >/dev/null 2>&1; then
-            gh release create "$V" --target "$GITHUB_SHA" --title "$V" --notes "BullShitMails $V"
-          fi
+          CAPACITOR_NODEJS_SKIP_DOWNLOAD: '1'
+      - run: npm run build:renderer
       - name: Build installer and publish to GitHub Releases
         run: npx electron-builder --win --x64 --publish always
         env:
@@ -37,5 +60,60 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: BullShitMails-Setup
+          name: BullShitJobs-Setup
           path: release/*.exe
+
+  android:
+    needs: release
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.target != 'windows' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: android-actions/setup-android@v3
+      - run: npm ci
+        env:
+          CAPACITOR_NODEJS_SKIP_DOWNLOAD: '1'
+      - name: Build the app contents (screens + embedded Node.js) and copy into android/
+        run: node scripts/build-mobile.mjs --sync
+      - name: Prepare the signing key
+        env:
+          KS: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          PW: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KS" ] || [ -z "$PW" ]; then
+            echo "::error::署名鍵が登録されていません。リポジトリの Settings → Secrets and variables → Actions に ANDROID_KEYSTORE_BASE64 と ANDROID_KEYSTORE_PASSWORD を登録してください"
+            exit 1
+          fi
+          echo "$KS" | base64 -d > "$RUNNER_TEMP/bullshitjobs.keystore"
+      - name: Build the APK
+        working-directory: android
+        env:
+          BSJ_KEYSTORE_FILE: ${{ runner.temp }}/bullshitjobs.keystore
+          BSJ_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon --stacktrace
+      - name: Publish the APK to GitHub Releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          V: ${{ needs.release.outputs.tag }}
+        run: |
+          APK="BullShitJobs-${V#v}.apk"
+          cp android/app/build/outputs/apk/release/app-release.apk "$APK"
+          gh release upload "$V" "$APK" --clobber
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: BullShitJobs-android
+          path: |
+            BullShitJobs-*.apk
+            android/app/build/outputs/logs/
+          if-no-files-found: ignore
