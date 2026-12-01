@@ -1,7 +1,7 @@
 {
   "name": "bullshitmails",
   "productName": "BullShitMails",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "No BS mail client",
   "main": "app/main.js",
   "author": "pandy",

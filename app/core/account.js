@@ -655,6 +655,46 @@ class AccountConnection extends EventEmitter {
     await this.refreshMailboxes().catch(() => {});
   }
 
+  /**
+   * 同じ名前のフォルダへ統合する：src の中身（メールと子フォルダ）を dst に移してから src を消す。
+   * 子フォルダも同じ名前があれば中で統合、なければそのまま移動する。
+   * @returns 移したメールの件数
+   */
+  async mergeFolder(src, dst) {
+    if (this.mailboxes.length === 0) await this.refreshMailboxes().catch(() => {});
+    const mb = this.mailboxes.find(m => m.path === src);
+    if (!mb) throw new Error('フォルダが見つかりません');
+    if (src === INBOX || mb.specialUse) throw new Error('このフォルダは統合できません');
+    const d = mb.delimiter || '/';
+    if (dst === src || dst.startsWith(src + d)) throw new Error('フォルダを自分の中には統合できません');
+    let moved = 0;
+    // 子フォルダ（直下だけ。孫は再帰で処理される）
+    const children = this.mailboxes.filter(m => m.path.startsWith(src + d) && !m.path.slice(src.length + d.length).includes(d)).map(m => m.path);
+    for (const child of children) {
+      const leaf = child.slice(src.length + d.length);
+      const target = dst + d + leaf;
+      if (this.mailboxes.some(m => m.path === target)) moved += await this.mergeFolder(child, target);
+      else await this.renameFolder(child, target);
+    }
+    // メール
+    moved += await this.withMailbox(src, async c => {
+      const uids = await this.currentUids(c);
+      if (uids.length) await c.messageMove(uids, dst, { uid: true });
+      const left = await this.currentUids(c);
+      if (left.length) throw new Error('メールを移しきれなかったため、統合を中止しました');
+      return uids.length;
+    });
+    for (const c of [this.reader, this.worker]) {
+      if (c && c.usable && c.mailbox && c.mailbox.path === src) { try { await c.mailboxClose(); } catch (e) { /* noop */ } }
+    }
+    const w = await this.getWorker();
+    await w.mailboxDelete(src);
+    for (const [k, v] of this.bodyCache) if (v.mailbox === src) this.bodyCache.delete(k);
+    this.deps.store.writeCache(this.id, src, { messages: [] });
+    await this.refreshMailboxes().catch(() => {});
+    return moved;
+  }
+
   /** 親フォルダ（null なら最上位）の下に置いたときの新しいパスを計算する */
   pathUnder(oldPath, parentPath) {
     const mb = this.mailboxes.find(m => m.path === oldPath);

@@ -71,8 +71,9 @@ export default function Sidebar({ width, view, accounts, mailboxes, rules, statu
           e.preventDefault();
           const from = drag.path;
           endDrag();
+          const leaf = drag.key.split('/').pop();
           setCollapsed(s => { const n = new Set(s); n.delete(node.key); return n; });
-          onMoveFolder(from, node.path);
+          onMoveFolder(from, node.path, node.children.some(ch => ch.name === leaf));
         }
       }
     };
@@ -115,7 +116,7 @@ export default function Sidebar({ width, view, accounts, mailboxes, rules, statu
           <div className={'drop-root' + (over === 'root' ? ' drop-target' : '')}
             onDragOver={e => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; setOver('root'); }}
             onDragLeave={() => over === 'root' && setOver(null)}
-            onDrop={e => { e.preventDefault(); const from = drag.path; endDrag(); onMoveFolder(from, null); }}>
+            onDrop={e => { e.preventDefault(); const from = drag.path; const leaf = drag.key.split('/').pop(); endDrag(); onMoveFolder(from, null, tree.some(n => n.name === leaf)); }}>
             ここにドロップで一番上の階層へ
           </div>
         )}

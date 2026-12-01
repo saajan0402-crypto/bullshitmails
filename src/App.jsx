@@ -249,13 +249,22 @@ export default function App() {
       const label = tab === 'all' ? 'すべての受信トレイ' : `${(a && (a.label || a.email)) || ''} の受信トレイ`;
       setMenu({ x: e.clientX, y: e.clientY, title: label, items: [{ label: 'すべて既読にする', icon: <IconMail size={15} />, onClick: () => actRef.current.markAllRead(tab, INBOX, label) }] });
     },
-    async moveFolder(path, parent) {
+    async moveFolder(path, parent, clash) {
+      if (clash) {
+        const leaf = folderDisplay(path).split(/[/.]/).pop();
+        const where = parent ? `「${folderDisplay(parent)}」の中` : '一番上の階層';
+        if (!window.confirm(`${where}にはすでに「${leaf}」があります。\n\n2つのフォルダを統合しますか？\n・メールと中のフォルダは、すでにある「${leaf}」にまとめます\n・振り分けルールの移動先もまとめます\n・ドラッグした方のフォルダは削除されます（メールは消えません）`)) return;
+      }
       try {
         const res = await api.moveFolder(view.tab, path, parent);
         setRules(res.rules);
         await Promise.all(accounts.map(a => api.mailboxes(a.id).then(mbs => setMailboxes(p => ({ ...p, [a.id]: mbs }))).catch(() => {})));
         if (res.from && viewRef.current.mailbox === res.from) setView(v => ({ ...v, mailbox: res.to }));
-        showToast(parent ? `「${folderDisplay(path).split(/[/.]/).pop()}」を「${folderDisplay(parent)}」の中へ移動しました` : `「${folderDisplay(path).split(/[/.]/).pop()}」を一番上の階層へ移動しました`);
+        const leaf = folderDisplay(path).split(/[/.]/).pop();
+        const where = parent ? `「${folderDisplay(parent)}」の中` : '一番上の階層';
+        showToast(res.merged
+          ? `${where}の「${leaf}」に統合しました（メール ${res.count} 件・ルールもまとめました）`
+          : `「${leaf}」を${where}へ移動しました`);
       } catch (e) { showToast(`移動できませんでした：${e.message}`); }
     },
     async copy(text) { await api.copy(String(text).replace(/\s/g, '')); showToast(<span>認証コード <b>{text}</b> をコピーしました</span>); },

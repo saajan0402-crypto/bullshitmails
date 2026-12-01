@@ -102,6 +102,23 @@ const build = o => new MailComposer(o).compile().build();
   try { await mgr.moveFolder(acc.id, 'A社', 'A社/請求'); } catch (e) { e2 = e.message; }
   ok(e2 && e2.includes('自分の中'), '自分の子の中へは移動しない');
 
+  // 同じ名前のフォルダへドロップ → 統合
+  for (const f of ['倉庫', '倉庫/見積', '倉庫/見積/2025', '案件', '案件/見積', '案件/見積/2026']) await inj.mailboxCreate(f).catch(() => {});
+  await inj.append('倉庫/見積', await build({ from: 'q@example.com', to: 'me@test.local', subject: '見積A', text: 'x' }));
+  await inj.append('倉庫/見積/2025', await build({ from: 'q@example.com', to: 'me@test.local', subject: '見積2025', text: 'x' }));
+  await inj.append('案件/見積', await build({ from: 'q@example.com', to: 'me@test.local', subject: '見積B', text: 'x' }));
+  await c.refreshMailboxes();
+  store.upsertRule({ id: 'm1', enabled: true, match: 'all', accountIds: [], conditions: [{ field: 'from', value: 'q@example.com' }], folder: '倉庫/見積' });
+  store.upsertRule({ id: 'm2', enabled: true, match: 'all', accountIds: [], conditions: [{ field: 'from', value: 'Q@example.com' }], folder: '案件/見積' });
+  store.upsertRule({ id: 'm3', enabled: true, match: 'all', accountIds: [], conditions: [{ field: 'subject', value: '2025' }], folder: '倉庫/見積/2025' });
+  const mg = await mgr.moveFolder(acc.id, '倉庫/見積', '案件');
+  names = (await inj.list()).map(m => m.path);
+  ok(mg.merged && mg.count === 1, `同じ名前のフォルダに統合（メール ${mg.count} 件）`);
+  ok(!names.includes('倉庫/見積') && names.includes('案件/見積/2025') && names.includes('案件/見積/2026'), '子フォルダも統合先へ（ないものは移動）');
+  ok((await inj.status('案件/見積', { messages: true })).messages === 2 && (await inj.status('案件/見積/2025', { messages: true })).messages === 1, 'メールはすべて統合先に');
+  const rs = store.listRules();
+  ok(rs.filter(r => r.folder === '案件/見積').length === 1 && rs.find(r => r.id === 'm3').folder === '案件/見積/2025', `ルールも統合（重複は1つに・子フォルダのルールも追従）`);
+
   await mgr.stopAll(); await inj.logout();
   console.log(process.exitCode ? '\nFAILED' : '\nALL PASSED');
   process.exit();

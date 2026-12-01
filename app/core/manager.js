@@ -162,7 +162,7 @@ class MailManager extends EventEmitter {
 
   /** フォルダを別の親の下へ（parent=null で最上位へ）。振り分けルールの移動先も書き換える */
   async moveFolder(accountId, path, parent) {
-    const renamed = [];
+    const done = [];
     const errors = [];
     for (const c of this.targets(accountId)) {
       if (!c.mailboxes.some(m => m.path === path)) continue;
@@ -171,17 +171,38 @@ class MailManager extends EventEmitter {
       const d = mb.delimiter || '/';
       if (parent && (parent === path || parent.startsWith(path + d))) { errors.push('フォルダを自分の中には移動できません'); continue; }
       const to = c.pathUnder(path, parent);
-      try { await c.renameFolder(path, to); renamed.push({ from: path, to, d }); } catch (e) { errors.push(e.message); }
+      if (to === path) continue;
+      try {
+        // 移動先に同じ名前のフォルダがあれば、メール・子フォルダ・ルールを統合する
+        if (c.mailboxes.some(m => m.path === to)) {
+          const n = await c.mergeFolder(path, to);
+          done.push({ from: path, to, d, merged: true, count: n });
+        } else {
+          await c.renameFolder(path, to);
+          done.push({ from: path, to, d, merged: false, count: 0 });
+        }
+      } catch (e) { errors.push(e.message); }
     }
-    if (renamed.length === 0 && errors.length) throw new Error(errors[0]);
-    const { from, to, d } = renamed[0] || {};
-    if (from) {
+    if (done.length === 0 && errors.length) throw new Error(errors[0]);
+    const first = done[0];
+    if (first) {
+      const { from, to, d } = first;
       for (const r of this.store.listRules()) {
         if (r.folder === from) this.store.upsertRule({ ...r, folder: to });
         else if (r.folder.startsWith(from + d)) this.store.upsertRule({ ...r, folder: to + r.folder.slice(from.length) });
       }
+      this.dedupeRules();
     }
-    return { from, to };
+    return { from: first && first.from, to: first && first.to, merged: done.some(x => x.merged), count: done.reduce((n, x) => n + x.count, 0) };
+  }
+
+  /** 統合で中身がまったく同じになったルールは1つにまとめる */
+  dedupeRules() {
+    const seen = new Set();
+    for (const r of [...this.store.listRules()]) {
+      const sig = JSON.stringify([r.folder, r.match, [...r.accountIds].sort(), r.markRead, r.conditions.map(c => [c.field, String(c.value).toLowerCase()]).sort()]);
+      if (seen.has(sig)) this.store.removeRule(r.id); else seen.add(sig);
+    }
   }
 
   // ---- ルール ----
