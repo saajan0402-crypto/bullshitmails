@@ -179,6 +179,27 @@ public class BsjNativePlugin extends Plugin {
         }
     }
 
+    /**
+     * 普通のブラウザ（Chrome）で開く。アプリ内ブラウザ（Custom Tabs）だと APK のダウンロードが
+     * 途中で止まることがあるため、更新のダウンロードはこちらを使う。
+     */
+    @PluginMethod
+    public void openInBrowser(PluginCall call) {
+        String url = call.getString("url", "");
+        if (url == null || !url.startsWith("https://")) {
+            call.reject("https のURLだけ開けます");
+            return;
+        }
+        try {
+            Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getActivity().startActivity(i);
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("ブラウザを開けませんでした", e);
+        }
+    }
+
     /** 画面のライト／ナイトに合わせて、上下のバーの色を変える */
     @PluginMethod
     public void setTheme(PluginCall call) {

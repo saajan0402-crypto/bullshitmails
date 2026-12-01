@@ -140,12 +140,73 @@ export function BottomNav({ mode, onMode, onSettings, unseen }) {
 }
 
 // ---------- 一覧の1行 ----------
-function Row({ m, acc, showAcc, showPreview, onOpen, onLong, onCopy }) {
+// 横にスワイプしてアーカイブ（左右どちらでも）。縦のスクロール・長押し・タップとは指の動きで見分ける
+const SWIPE_LOCK = 12;      // これだけ横に動いたらスワイプとみなす
+const SWIPE_RATIO = 0.35;   // 行の幅のこの割合を超えて離したらアーカイブ
+function useSwipe(onSwipe, lp) {
+  const [dx, setDx] = useState(0);
+  const [leaving, setLeaving] = useState(0); // -1 / 1：画面の外へ流している途中
+  const st = useRef(null);
+  const swiped = useRef(false);
+  const reset = () => { st.current = null; setDx(0); };
+  const handlers = {
+    onPointerDown: e => {
+      lp.onPointerDown(e);
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      st.current = { x: e.clientX, y: e.clientY, active: false, w: e.currentTarget.offsetWidth || 360 };
+      swiped.current = false;
+    },
+    onPointerMove: e => {
+      lp.onPointerMove(e);
+      const s = st.current;
+      if (!s || leaving) return;
+      const ddx = e.clientX - s.x;
+      const ddy = e.clientY - s.y;
+      if (!s.active) {
+        if (Math.abs(ddx) > SWIPE_LOCK && Math.abs(ddx) > Math.abs(ddy) * 1.5) {
+          s.active = true;
+          lp.onPointerCancel();
+          try { e.currentTarget.setPointerCapture(e.pointerId); } catch (err) { /* noop */ }
+        } else if (Math.abs(ddy) > SWIPE_LOCK) { st.current = null; return; }
+      }
+      if (s.active) setDx(ddx);
+    },
+    onPointerUp: e => {
+      lp.onPointerUp(e);
+      const s = st.current;
+      if (!s || !s.active) { st.current = null; return; }
+      swiped.current = true;
+      const d = e.clientX - s.x;
+      st.current = null;
+      if (Math.abs(d) > s.w * SWIPE_RATIO) {
+        if (navigator.vibrate) navigator.vibrate(15);
+        setLeaving(d < 0 ? -1 : 1);
+        setTimeout(onSwipe, 200);
+      } else setDx(0);
+    },
+    onPointerCancel: e => { lp.onPointerCancel(e); reset(); },
+    onClick: e => { if (swiped.current) { e.preventDefault(); swiped.current = false; return; } lp.onClick(e); }
+  };
+  return { dx, leaving, handlers };
+}
+
+function Row({ m, acc, showAcc, showPreview, onOpen, onLong, onCopy, onArchive }) {
   const lp = useLongPress(() => onLong(m), () => onOpen(m));
+  const { dx, leaving, handlers } = useSwipe(() => onArchive(m), lp);
   const [copied, setCopied] = useState(false);
   const showOtp = m.otp && isRecent(m.date, 60 * 24);
+  const moving = dx !== 0 || leaving !== 0;
+  const style = leaving
+    ? { transform: `translateX(${leaving * 110}%)`, transition: 'transform 0.2s ease-in' }
+    : { transform: dx ? `translateX(${dx}px)` : undefined, transition: dx ? 'none' : 'transform 0.18s ease-out' };
   return (
-    <div className={'m-row' + (m.seen ? '' : ' unread')} role="button" tabIndex={0} {...lp}>
+    <div className={'m-row-wrap' + (moving ? ' swiping' : '') + (leaving ? ' leaving' : '')}>
+      {moving && (
+        <div className={'m-swipe-bg ' + ((leaving || Math.sign(dx)) < 0 ? 'to-left' : 'to-right')} aria-hidden="true">
+          <span className="m-swipe-label"><IconArchive size={20} />アーカイブ</span>
+        </div>
+      )}
+    <div className={'m-row' + (m.seen ? '' : ' unread')} role="button" tabIndex={0} style={style} {...lp} {...handlers}>
       <span className="m-row-dot" aria-hidden="true" />
       <div className="m-row-main">
         <div className="m-row-top">
@@ -166,6 +227,7 @@ function Row({ m, acc, showAcc, showPreview, onOpen, onLong, onCopy }) {
           </div>
         ) : showPreview && m.preview && <div className="m-row-prev">{m.preview}</div>}
       </div>
+    </div>
     </div>
   );
 }
@@ -276,10 +338,11 @@ export function MailHome(p) {
           <div className="m-card">
             {messages.map(m => (
               <Row key={msgKey(m)} m={m} acc={accountsById[m.accountId]} showAcc={view.tab === 'all' && accounts.length > 1}
-                showPreview={!!settings.showPreview} onOpen={p.onOpen} onLong={p.onMessageLong} onCopy={act.copy} />
+                showPreview={!!settings.showPreview} onOpen={p.onOpen} onLong={p.onMessageLong} onCopy={act.copy} onArchive={act.archive} />
             ))}
           </div>
         )}
+        {messages.length > 0 && <div className="m-list-hint">横にスワイプでアーカイブ・長押しでメニュー</div>}
         <div style={{ height: 120 }} />
       </div>
 

@@ -222,3 +222,15 @@ html.mobile .cal-main.m-cal-setup .cal-setup { margin: 0 12px 24px; padding: 20p
 .m-welcome p { color: var(--muted); font-size: 14px; line-height: 1.8; margin: 0 0 8px; }
 .m-big-btn { width: 100%; max-width: 340px; height: 52px; font-size: 15px; justify-content: center; }
 .ok-text { color: var(--ok) !important; }
+
+/* ---- 横スワイプでアーカイブ ---- */
+.m-row-wrap { position: relative; overflow: hidden; border-bottom: 1px solid var(--line-soft); }
+.m-row-wrap:last-child { border-bottom: 0; }
+.m-row-wrap .m-row { border-bottom: 0; position: relative; z-index: 1; touch-action: pan-y; background: var(--surface); }
+.m-row-wrap .m-row.unread { background: var(--unread); }
+.m-row-wrap.swiping .m-row { box-shadow: 0 0 12px var(--shadow); }
+.m-swipe-bg { position: absolute; inset: 0; background: var(--yellow); color: var(--ink-fixed); display: flex; align-items: center; padding: 0 22px; font-weight: 700; font-size: 13px; }
+.m-swipe-bg.to-left { justify-content: flex-end; }
+.m-swipe-bg.to-right { justify-content: flex-start; }
+.m-swipe-label { display: inline-flex; align-items: center; gap: 8px; }
+.m-list-hint { text-align: center; font-size: 11px; color: var(--muted); padding: 12px 0 0; }

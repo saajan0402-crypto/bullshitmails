@@ -205,7 +205,11 @@ export async function installAndroidBridge() {
     },
     updateState: async () => updateState,
     checkUpdate: () => checkUpdate(info.version),
-    installUpdate: () => Browser.open({ url: updateState.url || updateState.page || `https://github.com/${REPO}/releases/latest` }),
+    // 更新のダウンロードはアプリ内ブラウザではなく普通の Chrome で（Custom Tabs だと止まることがあった）
+    installUpdate: () => {
+      const url = updateState.url || updateState.page || `https://github.com/${REPO}/releases/latest`;
+      return Native.openInBrowser({ url }).catch(() => Browser.open({ url }));
+    },
     native: {
       status: () => Native.status(),
       requestNotifications: () => Native.requestNotifications(),
