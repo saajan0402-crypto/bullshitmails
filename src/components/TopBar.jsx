@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { IconRefresh, IconSearch, IconSettings, IconX, IconSun, IconMoon, IconAuto } from './Icons.jsx';
+import { IconRefresh, IconSearch, IconSettings, IconX, IconSun, IconMoon, IconAuto, IconMail, IconCalendar } from './Icons.jsx';
 import { sinceText } from '../util.js';
 
 function overallStatus(accounts, statuses) {
@@ -11,7 +11,7 @@ function overallStatus(accounts, statuses) {
   return { tone: 'ok', text: `リアルタイム受信中${last ? '・' + sinceText(last) : ''}` };
 }
 
-export default function TopBar({ accounts, statuses, view, unseenTotal, onTab, refreshing, onRefresh, search, onSearch, onSettings, onTabContext, theme, onTheme }) {
+export default function TopBar({ accounts, statuses, view, unseenTotal, onTab, refreshing, onRefresh, search, onSearch, onSettings, onTabContext, theme, onTheme, mode, onMode }) {
   const [q, setQ] = useState(search.q);
   useEffect(() => { setQ(search.q); }, [search.q]);
   const st = overallStatus(accounts, statuses);
@@ -24,7 +24,12 @@ export default function TopBar({ accounts, statuses, view, unseenTotal, onTab, r
         <span className="sticker">NO BS.</span>
       </div>
 
-      {accounts.length > 0 && (
+      <div className="mode-switch" role="tablist" aria-label="画面">
+        <button role="tab" aria-selected={mode === 'mail'} className={mode === 'mail' ? 'on' : ''} onClick={() => onMode('mail')}><IconMail size={16} />メール</button>
+        <button role="tab" aria-selected={mode === 'calendar'} className={mode === 'calendar' ? 'on' : ''} onClick={() => onMode('calendar')}><IconCalendar size={16} />カレンダー</button>
+      </div>
+
+      {mode === 'mail' && accounts.length > 0 && (
         <nav className="tabs" aria-label="アカウント">
           <button className={'tab' + (view.tab === 'all' ? ' active' : '')} aria-current={view.tab === 'all'} onClick={() => onTab('all')} onContextMenu={e => onTabContext(e, 'all')}>
             すべて{unseenTotal > 0 && <span className="count">{unseenTotal}</span>}
@@ -45,7 +50,7 @@ export default function TopBar({ accounts, statuses, view, unseenTotal, onTab, r
 
       <div className="spacer" />
 
-      {accounts.length > 0 && (
+      {mode === 'mail' && accounts.length > 0 && (
         <form className="search" role="search" onSubmit={e => { e.preventDefault(); onSearch(q); }}>
           <IconSearch size={16} />
           <input aria-label="メールを検索" placeholder="検索（Enter）" value={q} onChange={e => setQ(e.target.value)} />

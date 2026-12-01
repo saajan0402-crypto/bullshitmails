@@ -1,6 +1,7 @@
 import React from 'react';
 import { IconX, IconUp, IconDown } from './Icons.jsx';
 import { folderColor, folderDisplay, sinceText } from '../util.js';
+import CalendarSetup from './CalendarSetup.jsx';
 
 const LABELS = { from: '差出人', fromDomain: 'ドメイン', fromName: '差出人名', subject: '件名', to: '宛先' };
 
@@ -43,7 +44,7 @@ export default function Settings(p) {
           <button className="icon-btn" aria-label="閉じる" onClick={p.onClose}><IconX size={18} /></button>
         </div>
         <div className="settings-tabs">
-          {[['accounts', 'アカウント'], ['rules', '振り分けルール'], ['general', '一般']].map(([k, l]) => (
+          {[['accounts', 'アカウント'], ['rules', '振り分けルール'], ['calendar', 'カレンダー'], ['general', '一般']].map(([k, l]) => (
             <button key={k} className={'tab' + (tab === k ? ' active' : '')} onClick={() => onTab(k)}>{l}</button>
           ))}
         </div>
@@ -95,6 +96,21 @@ export default function Settings(p) {
                 <button className="btn danger" onClick={() => p.onRemoveRule(r)}>削除</button>
               </div>
             ))}
+          </div>
+        )}
+
+        {tab === 'calendar' && (
+          <div className="section">
+            <CalendarSetup status={p.gcalStatus} onStatus={p.onGcalStatus} />
+            <div className="row-card">
+              <div className="grow"><b>週の始まり</b><small>週表示・月表示の左端の曜日</small></div>
+              <div className="seg">
+                {[[0, '日曜'], [1, '月曜']].map(([v, l]) => <button key={v} className={Number(settings.weekStart || 0) === v ? 'on' : ''} onClick={() => p.onSettings({ weekStart: v })}>{l}</button>)}
+              </div>
+            </div>
+            <div className="detected" style={{ fontSize: 12 }}>
+              カレンダー画面のショートカット：T 今日 ／ ← → 前・次 ／ D 日・W 週・M 月 ／ N 新しい予定 ／ Ctrl＋ホイール 拡大・縮小 ／ 空いている時間をドラッグで予定作成・予定をドラッグで移動・下端で長さ変更
+            </div>
           </div>
         )}
 

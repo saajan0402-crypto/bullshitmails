@@ -31,7 +31,9 @@ const dir = process.argv[2];
   fs.writeFileSync(dir + '/config.json', JSON.stringify({
     accounts: [acc('a1', 'me@test.local', 'secret', 'Gmail', '#D9480F'), acc('a2', 'work@test.local', 'secret2', '仕事', '#1C7ED6')],
     rules: [{ id: 'r1', enabled: true, match: 'all', accountIds: [], markRead: false, conditions: [{ field: 'from', value: 'news@weekly.example' }], folder: 'ニュースレター' }],
-    settings: { notifications: false, autoCopyOtp: false, loadRemoteImages: false, minimizeToTray: false, launchAtLogin: false }
+    settings: { notifications: false, autoCopyOtp: false, loadRemoteImages: false, minimizeToTray: false, launchAtLogin: false,
+      google: { clientId: '123-abc.apps.googleusercontent.com', email: 'pandy@gmail.com' } },
+    secrets: { 'google.clientSecret': 'plain:' + Buffer.from('GOCSPX-test').toString('base64'), 'google.refreshToken': 'plain:' + Buffer.from('rt-seed').toString('base64') }
   }, null, 2));
   console.log('seeded', dir);
 })();

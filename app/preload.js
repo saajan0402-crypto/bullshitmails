@@ -7,7 +7,7 @@ async function call(channel, ...args) {
   return r.data;
 }
 
-const EVENTS = ['status', 'new', 'mailbox', 'mailboxes', 'otp-copied', 'open-message', 'update'];
+const EVENTS = ['status', 'new', 'mailbox', 'mailboxes', 'otp-copied', 'open-message', 'update', 'gcal-status'];
 
 async function raw(channel) { return ipcRenderer.invoke(channel); }
 
@@ -42,6 +42,20 @@ contextBridge.exposeInMainWorld('bsm', {
   setSettings: patch => call('settings:set', patch),
   copy: text => call('clipboard:write', text),
   openExternal: url => call('shell:open', url),
+  gcal: {
+    status: () => call('gcal:status'),
+    saveClient: (id, secret) => call('gcal:saveClient', id, secret),
+    signIn: () => call('gcal:signIn'),
+    cancelSignIn: () => call('gcal:cancelSignIn'),
+    signOut: () => call('gcal:signOut'),
+    calendars: () => call('gcal:calendars'),
+    events: (ids, timeMin, timeMax) => call('gcal:events', ids, timeMin, timeMax),
+    create: (ev, opts) => call('gcal:create', ev, opts),
+    update: (ev, opts) => call('gcal:update', ev, opts),
+    move: (ev, opts) => call('gcal:move', ev, opts),
+    remove: (ev, opts) => call('gcal:delete', ev, opts),
+    setHidden: ids => call('gcal:setHidden', ids)
+  },
   updateState: () => call('update:state'),
   checkUpdate: () => raw('update:check').catch(() => null),
   installUpdate: () => raw('update:install'),

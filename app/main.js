@@ -4,6 +4,7 @@ const path = require('path');
 const fs = require('fs');
 const { Store } = require('./core/store');
 const { MailManager } = require('./core/manager');
+const { GoogleCalendar } = require('./core/google');
 
 // ---------- 自動更新（GitHub Releases） ----------
 let updateState = { state: 'idle' };
@@ -35,6 +36,7 @@ function setupAutoUpdate() {
 }
 
 app.setAppUserModelId('com.pandy.bullshitmails');
+app.commandLine.appendSwitch('lang', 'ja-JP'); // 日付・時刻の入力欄を日本語・24時間表記に
 if (process.env.BSM_USERDATA) app.setPath('userData', process.env.BSM_USERDATA); // テスト用
 
 if (!app.requestSingleInstanceLock()) {
@@ -46,6 +48,7 @@ let win = null;
 let tray = null;
 let store = null;
 let manager = null;
+let gcal = null;
 let quitting = false;
 let trayHintShown = false;
 
@@ -215,6 +218,19 @@ function registerIpc() {
     const r = await manager.moveFolder(accountId, path, parent);
     return { ...r, rules: store.listRules() };
   });
+  // ---- Googleカレンダー ----
+  handle('gcal:status', () => gcal.status());
+  handle('gcal:saveClient', (id, secret) => gcal.saveClient(id, secret));
+  handle('gcal:signIn', () => gcal.signIn());
+  handle('gcal:cancelSignIn', () => { if (gcal.pendingAuth) gcal.pendingAuth.cancel(); return true; });
+  handle('gcal:signOut', () => gcal.signOut());
+  handle('gcal:calendars', () => gcal.listCalendars());
+  handle('gcal:events', (ids, timeMin, timeMax) => gcal.listEvents(ids, timeMin, timeMax));
+  handle('gcal:create', (ev, opts) => gcal.createEvent(ev, opts || {}));
+  handle('gcal:update', (ev, opts) => gcal.updateEvent(ev, opts || {}));
+  handle('gcal:move', (ev, opts) => gcal.moveEvent(ev, opts || {}));
+  handle('gcal:delete', (ev, opts) => gcal.deleteEvent(ev, opts || {}));
+  handle('gcal:setHidden', ids => gcal.setConfig({ hidden: ids }).hidden);
   handle('mail:createFolder', async (accountId, name) => { const c = manager.conn(accountId); await c.ensureFolder(name); return c.mailboxes; });
 
   handle('dialog:pickFiles', async () => {
@@ -250,6 +266,8 @@ app.on('second-instance', showWindow);
 app.whenReady().then(() => {
   store = new Store(app.getPath('userData'), cryptoAdapter());
   manager = new MailManager(store);
+  gcal = new GoogleCalendar(store, url => shell.openExternal(url));
+  gcal.on('status', s => send('gcal-status', s));
   const th = store.getSettings().theme;
   nativeTheme.themeSource = th === 'dark' || th === 'light' ? th : 'system';
   manager.on('status', s => send('status', s));
@@ -266,7 +284,7 @@ app.whenReady().then(() => {
   powerMonitor.on('resume', () => setTimeout(() => manager.reconnectAll(), 3000));
   powerMonitor.on('unlock-screen', () => manager.refreshAll());
 
-  if (SMOKE) require('../test/smoke')(win, app);
+  if (SMOKE) require(process.env.BSM_SMOKE_SCRIPT || '../test/smoke')(win, app);
 });
 
 app.on('window-all-closed', () => { /* トレイに常駐 */ });

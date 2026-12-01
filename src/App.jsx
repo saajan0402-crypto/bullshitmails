@@ -11,6 +11,7 @@ import ContextMenu from './components/ContextMenu.jsx';
 import Splitter from './components/Splitter.jsx';
 import Menu from './components/Menu.jsx';
 import FolderDialog from './components/FolderDialog.jsx';
+import CalendarView from './components/CalendarView.jsx';
 import { IconMail, IconTrash } from './components/Icons.jsx';
 import { msgKey, stripRe, fmtAddr, formatFull, folderDisplay } from './util.js';
 
@@ -57,6 +58,9 @@ export default function App() {
   const [, setTick] = useState(0);
   const [widths, setWidths] = useState(loadWidths);
   const [update, setUpdate] = useState({ state: 'idle' });
+  const [mode, setMode] = useState(() => { try { return localStorage.getItem('bsm.mode') || 'mail'; } catch (e) { return 'mail'; } });
+  useEffect(() => { try { localStorage.setItem('bsm.mode', mode); } catch (e) { /* noop */ } }, [mode]);
+  const [gcalStatus, setGcalStatus] = useState({ configured: false, connected: false, hidden: [] });
   const [sysDark, setSysDark] = useState(() => window.matchMedia('(prefers-color-scheme: dark)').matches);
   useEffect(() => {
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
@@ -92,6 +96,7 @@ export default function App() {
       if (d.accounts.length === 0) setAccountDialog({});
     });
     api.updateState().then(setUpdate).catch(() => {});
+    api.gcal.status().then(setGcalStatus).catch(() => {});
     const t = setInterval(() => setTick(x => x + 1), 5000);
     return () => clearInterval(t);
   }, []);
@@ -111,6 +116,7 @@ export default function App() {
         }
       }),
       api.on('update', setUpdate),
+      api.on('gcal-status', setGcalStatus),
       api.on('otp-copied', ({ code }) => showToast(<span>認証コード <b>{code}</b> をコピーしました</span>)),
       api.on('open-message', m => {
         const mailbox = m.mailbox || INBOX;
@@ -308,7 +314,7 @@ export default function App() {
       const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable;
       if (e.key === 'F5' || (e.ctrlKey && e.key.toLowerCase() === 'r')) { e.preventDefault(); act.refresh(); return; }
       if (e.ctrlKey && e.key.toLowerCase() === 'n') { e.preventDefault(); act.compose(); return; }
-      if (typing || ruleDialog || compose || settingsOpen || accountDialog) return;
+      if (typing || ruleDialog || compose || settingsOpen || accountDialog || mode === 'calendar') return;
       const idx = selected ? shown.findIndex(m => msgKey(m) === msgKey(selected)) : -1;
       if (e.key === 'ArrowDown' || e.key === 'j') { e.preventDefault(); const n = shown[idx + 1]; if (n) setSelected(n); }
       else if (e.key === 'ArrowUp' || e.key === 'k') { e.preventDefault(); const n = shown[idx - 1]; if (n) setSelected(n); }
@@ -318,7 +324,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [act, selected, shown, detail, ruleDialog, compose, settingsOpen, accountDialog]);
+  }, [act, selected, shown, detail, ruleDialog, compose, settingsOpen, accountDialog, mode]);
 
   if (!boot) return <div className="app" />;
 
@@ -340,6 +346,7 @@ export default function App() {
         onSettings={() => setSettingsOpen('accounts')}
         onTabContext={act.tabMenu}
         theme={theme}
+        mode={mode} onMode={setMode}
         onTheme={async t => { setSettings(x => ({ ...x, theme: t })); setSettings(await api.setSettings({ theme: t })); }}
       />
       {update.state === 'ready' && (
@@ -350,7 +357,9 @@ export default function App() {
           <span className="update-note">あとで：次に終了したときに自動で更新されます</span>
         </div>
       )}
-      {accounts.length === 0 ? (
+      {mode === 'calendar' ? (
+        <CalendarView settings={settings} status={gcalStatus} onStatus={setGcalStatus} sideWidth={sideW} showToast={showToast} />
+      ) : accounts.length === 0 ? (
         <div className="welcome">
           <div className="big">Bull<span className="hl">Shit</span>Mails</div>
           <p>まずはメールアカウントを追加しましょう。<br />Gmail はアプリパスワード、ドメインメールはいつものパスワードで登録できます。</p>
@@ -482,6 +491,7 @@ export default function App() {
             setRules(await api.reorderRules(ids));
           }}
           onSettings={async patch => setSettings(await api.setSettings(patch))}
+          gcalStatus={gcalStatus} onGcalStatus={setGcalStatus}
         />
       )}
 

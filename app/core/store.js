@@ -8,6 +8,8 @@ const DEFAULT_SETTINGS = {
   notifications: true,
   showPreview: false,
   theme: 'system',
+  weekStart: 0,
+  google: {},
   autoCopyOtp: true,
   loadRemoteImages: false,
   minimizeToTray: true,
@@ -75,6 +77,19 @@ class Store {
   }
   removeRule(id) {
     this.data.rules = this.data.rules.filter(r => r.id !== id);
+    this.save();
+  }
+
+  // ---- secrets（暗号化して保存：Googleのトークンなど） ----
+  getSecret(name) {
+    const v = (this.data.secrets || {})[name];
+    if (!v) return null;
+    try { return this.crypto.decrypt(v); } catch (e) { return null; }
+  }
+  setSecret(name, value) {
+    this.data.secrets = this.data.secrets || {};
+    if (value == null || value === '') delete this.data.secrets[name];
+    else this.data.secrets[name] = this.crypto.encrypt(String(value));
     this.save();
   }
 
