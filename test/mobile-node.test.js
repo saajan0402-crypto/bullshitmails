@@ -25,7 +25,7 @@ require.cache.bridge = { id: 'bridge', filename: 'bridge', loaded: true, exports
 let seq = 0;
 function call(ch, ...args) {
   const id = ++seq;
-  channel.emit('call', { id, ch, args });
+  channel.emit('call', JSON.parse(JSON.stringify({ id, ch, args }))); // 本物の bridge と同じく JSON で受け渡す（undefined は null になる）
   return until(() => fromNode.some(m => m.name === 'reply' && m.data.id === id), 15000).then(() => {
     const r = fromNode.find(m => m.name === 'reply' && m.data.id === id).data;
     if (!r.ok) throw new Error(r.error);
@@ -110,6 +110,14 @@ function call(ch, ...args) {
   await inj.append('INBOX', await new MailComposer({ from: 'a@b.example', to: 'me@test.local', subject: '常駐なしのとき', text: 'x' }).compile().build());
   ok(await until(() => fromNode.some(m => m.name === 'event' && m.data.name === 'notify')), '常駐が止まっているときは画面側に通知を頼む');
   await inj.logout();
+
+  // Todo&Memo：画面からの受け渡しと同じ形（JSON）で同期できる
+  const fake = require('./fake-todo');
+  const tsrv = await fake.start({ seed: true });
+  await call('todo:connect', tsrv.base);
+  const synced = await call('todo:request', 'GET', '/api/sync?since=0', undefined);
+  ok(synced.status === 200 && synced.data.tasks.length === 12, 'スマホ版でも Todo&Memo の同期ができる');
+  tsrv.close();
 
   const mbs = await call('mail:mailboxes', 'acc1');
   ok(mbs.some(m => m.path === 'INBOX'), 'フォルダ一覧も取れる');

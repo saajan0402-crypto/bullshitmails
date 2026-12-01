@@ -28,6 +28,11 @@ const ok = (c, m) => { if (!c) { console.error('✗ ' + m); process.exitCode = 1
   ok(r.baseUrl === srv.base && svc.store.getSettings().todo.baseUrl === srv.base, '正しいURLならつないで保存する');
 
   const sync = await svc.call('todo:request', ['GET', '/api/sync?since=0']);
+  // スマホ版は「本文なし」が null で届く（JSON での受け渡し）
+  const syncNull = await svc.call('todo:request', ['GET', '/api/sync?since=0', null]);
+  ok(syncNull.status === 200 && syncNull.data.tasks.length === 12, 'スマホ版の受け渡し（本文が null）でも同期できる');
+  const delNull = await svc.call('todo:request', ['DELETE', '/api/tasks/none?rev=1', null]);
+  ok(delNull.status === 404, '削除の問い合わせも本文 null で送れる');
   ok(sync.status === 200 && sync.data.projects.length === 5 && sync.data.tasks.length === 12, '差分同期でデータが取れる');
 
   // 作成 → 更新 → 古い rev での更新は 409 で最新を返す（先祖返りしない）

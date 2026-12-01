@@ -30,10 +30,13 @@ class TodoClient {
   /** 画面からの API 呼び出し。409 などもそのまま返す（画面側で取り込みを判断する） */
   async request(method, path, body) {
     if (!/^\/api\//.test(path)) throw new Error('不正なパスです');
+    // スマホ版は画面からの受け渡しで「本文なし」が null になるので、null も本文なしとして扱う。
+    // GET / DELETE には本文を付けない（付けると fetch がエラーにする）
+    const hasBody = body != null && method !== 'GET' && method !== 'DELETE';
     const res = await fetch(this.base() + path, {
       method,
-      headers: body !== undefined ? { 'content-type': 'application/json' } : {},
-      body: body !== undefined ? JSON.stringify(body) : undefined,
+      headers: hasBody ? { 'content-type': 'application/json' } : {},
+      body: hasBody ? JSON.stringify(body) : undefined,
       signal: AbortSignal.timeout(TIMEOUT_MS)
     });
     const data = await res.json().catch(() => ({}));
