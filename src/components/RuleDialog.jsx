@@ -27,12 +27,16 @@ function initialConds(seed, rule) {
   return ORDER.slice(0, 4).map(field => ({ field, value: '', on: false }));
 }
 
-export default function RuleDialog({ seed, rule, accounts, mailboxes, rules, onClose, onSaved }) {
+export default function RuleDialog({ seed, rule, accounts, mailboxes, rules, defaultAccountId, onClose, onSaved }) {
   useBack(() => { onClose(); return true; });
   const [conds, setConds] = useState(() => initialConds(seed, rule));
   const [match, setMatch] = useState(rule ? rule.match : 'all');
-  const seedAccount = seed ? seed.accountId : rule && rule.accountIds && rule.accountIds[0];
-  const [onlyAccount, setOnlyAccount] = useState(!!(rule && rule.accountIds && rule.accountIds.length));
+  // 対象のアカウント（空 = すべて）。フォルダは選んだアカウントにだけ作る
+  const [targets, setTargets] = useState(() => {
+    if (rule) return rule.accountIds || [];
+    const first = (seed && seed.accountId) || defaultAccountId || (accounts[0] && accounts[0].id);
+    return first ? [first] : [];
+  });
   const [folder, setFolder] = useState(rule ? rule.folder : '');
   const [adding, setAdding] = useState(false);
   const [newName, setNewName] = useState('');
@@ -48,10 +52,10 @@ export default function RuleDialog({ seed, rule, accounts, mailboxes, rules, onC
     match,
     conditions: conds.filter(c => c.on && String(c.value).trim()).map(({ field, value }) => ({ field, value: String(value).trim() })),
     folder,
-    accountIds: onlyAccount && seedAccount ? [seedAccount] : [],
+    accountIds: targets,
     markRead,
     enabled: rule ? rule.enabled : true
-  }), [rule, match, conds, folder, onlyAccount, seedAccount, markRead]);
+  }), [rule, match, conds, folder, targets, markRead]);
 
   // 今ある該当メールの件数
   useEffect(() => {
@@ -64,15 +68,22 @@ export default function RuleDialog({ seed, rule, accounts, mailboxes, rules, onC
   useEffect(() => { if (adding && inputRef.current) inputRef.current.focus(); }, [adding]);
 
   const folders = useMemo(() => {
-    const fromRules = rules.map(r => r.folder);
-    const fromServer = Object.values(mailboxes).flat().filter(m => !m.specialUse && m.path !== 'INBOX' && m.path !== '[Gmail]').map(m => m.path);
+    // 選んだアカウントにあるフォルダだけを候補にする
+    const inScope = id => targets.length === 0 || targets.includes(id);
+    const fromRules = rules.filter(r => !r.accountIds || r.accountIds.length === 0 || r.accountIds.some(inScope)).map(r => r.folder);
+    const fromServer = Object.entries(mailboxes).filter(([id]) => inScope(id)).flatMap(([, list]) => list)
+      .filter(m => !m.specialUse && m.path !== 'INBOX' && m.path !== '[Gmail]').map(m => m.path);
     const list = [...new Set([...fromRules, ...fromServer, ...PRESETS])];
     if (folder && !list.includes(folder)) list.unshift(folder);
     return list;
-  }, [rules, mailboxes, folder]);
+  }, [rules, mailboxes, folder, targets]);
 
   const setCond = (i, patch) => setConds(cs => cs.map((c, j) => (j === i ? { ...c, ...patch } : c)));
-  const seedAcc = accounts.find(a => a.id === seedAccount);
+  const toggleTarget = id => setTargets(ts => {
+    if (ts.length === 0) return [id];
+    const next = ts.includes(id) ? ts.filter(x => x !== id) : [...ts, id];
+    return next.length ? next : ts; // 1つは選んでおく
+  });
 
   async function save() {
     setErr('');
@@ -113,14 +124,27 @@ export default function RuleDialog({ seed, rule, accounts, mailboxes, rules, onC
               {c.hint && <small style={{ color: 'var(--subtle)', fontSize: 12, whiteSpace: 'nowrap' }}>{c.hint}</small>}
             </label>
           ))}
-          {seedAcc && accounts.length > 1 && (
-            <label className={'cond' + (onlyAccount ? ' on' : '')}>
-              <input type="checkbox" checked={onlyAccount} onChange={e => setOnlyAccount(e.target.checked)} />
-              <span className="k">受信アカウントが</span>
-              <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}><span className="dot" style={{ background: seedAcc.color }} />{seedAcc.label || seedAcc.email}</span>
-            </label>
-          )}
         </div>
+
+        {accounts.length > 1 && (
+          <div className="section">
+            <div className="section-label"><span>対象のアカウント</span></div>
+            <div className="chips">
+              {accounts.map(a => {
+                const on = targets.length === 0 || targets.includes(a.id);
+                return (
+                  <button key={a.id} className={'chip' + (on && targets.length > 0 ? ' on' : '')} aria-pressed={on && targets.length > 0} onClick={() => toggleTarget(a.id)}>
+                    <span className="dot" style={{ background: a.color, width: 8, height: 8 }} />{a.label || a.email}
+                  </button>
+                );
+              })}
+              <button className={'chip' + (targets.length === 0 ? ' on' : '')} aria-pressed={targets.length === 0} onClick={() => setTargets([])}>すべてのアカウント</button>
+            </div>
+            <small className="hint" style={{ fontSize: 12, color: 'var(--muted)' }}>
+              {targets.length === 0 ? '移動先のフォルダは、すべてのアカウントに作られます。' : '移動先のフォルダは、選んだアカウントにだけ作られます。'}
+            </small>
+          </div>
+        )}
 
         <div className="section">
           <div className="section-label"><span>移動先フォルダ</span></div>

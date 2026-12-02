@@ -3,7 +3,7 @@ import Sortable, { Handle } from "./Sortable.jsx";
 import TaskEditForm from "./TaskEdit.jsx";
 import { projectVars, fmtLong, fmtShort, today, bySortOrder, imgSrc } from "./util.js";
 
-export default function Dashboard({ scope, data, actions, onGoMemo }) {
+export default function Dashboard({ scope, data, actions, onGoMemo, mobile }) {
   const [sortMode, setSortMode] = useState("manual"); // manual | due
   const [completing, setCompleting] = useState([]);
   const T = today();
@@ -56,8 +56,25 @@ export default function Dashboard({ scope, data, actions, onGoMemo }) {
 
         {projects.length === 0 ? (
           <div className="empty">
-            まだリストがありません。設定タブで最初の{scope === "private" ? "リスト" : "案件"}を追加してください。
+            まだリストがありません。「＋ {scope === "private" ? "リスト" : "案件"}を追加」から最初の1つを作ってください。
           </div>
+        ) : mobile ? (
+          // スマホ：リストの見出しを長押しして上下に動かすと並べ替え
+          <Sortable tag="div" className="td-groups" items={projects} onReorder={(from, to) => actions.reorderProjects(projects, from, to)}
+            renderItem={(p, i, drag) => (
+              <ProjectGroup
+                key={p.id}
+                project={p}
+                tasks={open.filter((t) => t.projectId === p.id)}
+                sortMode={sortMode}
+                completing={completing}
+                onComplete={complete}
+                actions={actions}
+                allProjects={data.projects}
+                T={T}
+                drag={drag}
+              />
+            )} />
         ) : (
           projects.map((p) => (
             <ProjectGroup
@@ -94,7 +111,7 @@ export default function Dashboard({ scope, data, actions, onGoMemo }) {
   );
 }
 
-function ProjectGroup({ project, tasks, sortMode, completing, onComplete, actions, allProjects, T }) {
+function ProjectGroup({ project, tasks, sortMode, completing, onComplete, actions, allProjects, T, drag }) {
   const [draft, setDraft] = useState("");
   const [due, setDue] = useState("");
   const [adding, setAdding] = useState(false);
@@ -117,8 +134,9 @@ function ProjectGroup({ project, tasks, sortMode, completing, onComplete, action
   };
 
   return (
-    <section className="group" data-project={project.id} style={projectVars(project.color)}>
-      <div className="group-head">
+    <section className={"group" + (drag && drag.dragging ? " lifted" : "")} data-project={project.id}
+      style={{ ...projectVars(project.color), ...(drag ? drag.style : null) }}>
+      <div className="group-head" {...(drag ? drag.pressProps : {})}>
         <h2 className="group-name">{project.name}</h2>
         <span className="group-count">{tasks.length}</span>
       </div>

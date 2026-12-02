@@ -394,6 +394,7 @@ export default function App() {
       {ruleDialog && (
         <RuleDialog
           seed={ruleDialog.seed} rule={ruleDialog.rule} accounts={accounts} mailboxes={mailboxes} rules={rules}
+          defaultAccountId={view.tab !== 'all' ? view.tab : null}
           onClose={() => setRuleDialog(null)}
           onSaved={({ rules: next, moved }) => {
             setRules(next);

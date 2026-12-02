@@ -250,3 +250,14 @@ html.mobile .overlay:has(.td-quick) { align-items: flex-end; }
 .td-m .row-x, .td-m .addduebtn { display: none; }
 .td-m .scopetag { display: none; }
 .td-m .due-row .chip { max-width: 30%; }
+
+/* リストの並べ替え */
+.td-lists { display: flex; flex-direction: column; gap: 4px; }
+.td-listrow { cursor: grab; touch-action: pan-y; }
+.td-listrow.dragging { background: var(--surface); box-shadow: 0 6px 16px var(--shadow); cursor: grabbing; }
+.td-groups { display: flex; flex-direction: column; gap: 12px; }
+.td-m .group-head { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.td .group.lifted { box-shadow: 0 10px 28px var(--shadow) !important; outline: 2px solid var(--yellow); }
+.td-m .tab-lists .handle { display: grid; padding: 8px 6px; }
+.td-m .tab-lists .handle svg { width: 14px; height: 18px; }
+.td-m-hint { text-align: center; font-size: 11px; color: var(--muted); margin-top: 14px; }

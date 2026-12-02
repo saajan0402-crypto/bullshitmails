@@ -1,7 +1,7 @@
 {
   "name": "bullshitmails",
   "productName": "BullShitJobs",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "BullShitJobs — BullShitMails + BullShitCalendars",
   "main": "app/main.js",
   "author": "pandy",
@@ -11,7 +11,7 @@
     "dev": "vite build && electron .",
     "build:renderer": "vite build",
     "dist:win": "vite build && electron-builder --win --x64 --publish never",
-    "test": "node test/core.test.js && node test/folders.test.js && node test/calendar.test.js && node test/service.test.js && node test/todo.test.js && node scripts/build-mobile.mjs && node test/mobile-node.test.js",
+    "test": "node test/core.test.js && node test/folders.test.js && node test/calendar.test.js && node test/service.test.js && node test/todo.test.js && node test/linkify.test.mjs && node scripts/build-mobile.mjs && node test/mobile-node.test.js",
     "build:mobile": "node scripts/build-mobile.mjs --sync"
   },
   "dependencies": {

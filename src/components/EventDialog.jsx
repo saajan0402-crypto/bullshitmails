@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { descriptionParts, looksLikeHtml, firstUrl } from '../linkify.js';
 import { useBack } from '../back.js';
 import { IconX, IconTrash } from './Icons.jsx';
 import { parseDate, ymd, hm, toLocalISO, addDays } from '../cal.js';
@@ -32,6 +33,7 @@ export default function EventDialog({ event, calendars, onClose, onSaved, onDele
   const readOnly = !isNew && (!cal || !cal.writable);
   const [f, setF] = useState(() => initialForm(event, calendars));
   const [guestInput, setGuestInput] = useState('');
+  const [descEdit, setDescEdit] = useState(false); // 説明：最初はリンクを押せる表示、「編集する」で入力欄に
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [confirm, setConfirm] = useState(null); // { kind: 'save'|'delete', count }
@@ -159,7 +161,10 @@ export default function EventDialog({ event, calendars, onClose, onSaved, onDele
             </div>
             <div className="field">
               <label htmlFor="ev-loc">場所</label>
-              <input id="ev-loc" value={f.location} disabled={readOnly} onChange={e => set({ location: e.target.value })} placeholder="会議室・住所など" />
+              <div className="ev-loc-row">
+                <input id="ev-loc" value={f.location} disabled={readOnly} onChange={e => set({ location: e.target.value })} placeholder="会議室・住所など" />
+                {firstUrl(f.location) && <button type="button" className="linkish" onClick={() => api.openExternal(firstUrl(f.location))}>開く</button>}
+              </div>
             </div>
           </div>
 
@@ -203,8 +208,24 @@ export default function EventDialog({ event, calendars, onClose, onSaved, onDele
           </div>
 
           <div className="field">
-            <label htmlFor="ev-desc">説明</label>
-            <textarea id="ev-desc" rows={4} value={f.description} disabled={readOnly} onChange={e => set({ description: e.target.value })} />
+            <div className="ev-desc-head">
+              <label htmlFor="ev-desc">説明</label>
+              {!readOnly && f.description && <button type="button" className="linkish" onClick={() => setDescEdit(x => !x)}>{descEdit ? 'リンクを表示' : '編集する'}</button>}
+            </div>
+            {f.description && (readOnly || !descEdit) ? (
+              // 説明はリンクを押せる形で表示（編集は「編集する」から）
+              <div className="ev-desc-view" onDoubleClick={() => !readOnly && setDescEdit(true)}>
+                {descriptionParts(f.description).map((p, i) => (p.href
+                  ? <a key={i} href={p.href} onClick={e => { e.preventDefault(); api.openExternal(p.href); }} title={p.href}>{p.text}</a>
+                  : <span key={i}>{p.text}</span>))}
+              </div>
+            ) : (
+              <>
+                <textarea id="ev-desc" rows={4} value={f.description} disabled={readOnly} autoFocus={descEdit && !!f.description}
+                  onChange={e => set({ description: e.target.value })} />
+                {looksLikeHtml(f.description) && <small className="hint">Googleで書式つきで書かれた説明です（タグは消さずに編集してください）</small>}
+              </>
+            )}
           </div>
 
           {event.recurring && <div className="detected">繰り返しの予定です。ここでの変更・削除はこの回だけに反映されます。</div>}

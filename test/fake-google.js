@@ -108,7 +108,8 @@ if (require.main === module) {
   start({ port: Number(process.argv[2] || 4555), refreshTokens: ['rt-seed'], seed: [
     { id: 'e1', summary: '定例ミーティング', start: { dateTime: at(0, 10) }, end: { dateTime: at(0, 11) }, attendees: [{ email: 'misaki@example.com', responseStatus: 'accepted' }, { email: 'ken@example.co.jp', responseStatus: 'needsAction' }], hangoutLink: 'https://meet.google.com/abc-defg-hij' },
     { id: 'e2', summary: 'デザインレビュー', start: { dateTime: at(0, 10, 30) }, end: { dateTime: at(0, 12) }, location: '3F 会議室' },
-    { id: 'e3', summary: '打ち合わせ（A社）', start: { dateTime: at(1, 14) }, end: { dateTime: at(1, 15, 30) } },
+    { id: 'e3', summary: '打ち合わせ（A社）', start: { dateTime: at(1, 14) }, end: { dateTime: at(1, 15, 30) }, location: 'https://zoom.example/j/123456',
+      description: '資料は<a href="https://docs.example.com/share/abc">共有ドキュメント</a>にあります。<br>議事録：https://notes.example.com/a-sha（追記OK）<br><script>alert(1)</script>当日はよろしくお願いします。' },
     { id: 'e4', summary: '出張（大阪）', start: { date: ymd(2) }, end: { date: ymd(3) } },
     { id: 'e5', summary: 'ランチ', start: { dateTime: at(-1, 12) }, end: { dateTime: at(-1, 13) } },
     { id: 'e6', summary: '請求書の締め', start: { dateTime: at(3, 17) }, end: { dateTime: at(3, 17, 30) } },

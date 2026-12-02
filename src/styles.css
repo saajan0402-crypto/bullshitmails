@@ -515,3 +515,11 @@ body.resizing iframe { pointer-events: none; }
 .ev-swatch .cal-mark { position: absolute; inset: 6px; border-radius: 50%; border: 2px solid rgba(255,255,255,0.85); }
 .color-menu { padding: 10px 12px; min-width: 0; width: 196px; }
 .color-menu .swatch-grid { gap: 7px; padding: 6px 2px 4px; }
+
+/* 予定の説明：リンクを押せる表示 */
+.ev-desc-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ev-desc-view { white-space: pre-wrap; word-break: break-word; font-size: 13px; line-height: 1.75; color: var(--text); background: var(--surface-2); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; max-height: 260px; overflow-y: auto; user-select: text; }
+.ev-desc-view a { color: #1A5FB4; text-decoration: underline; text-underline-offset: 2px; word-break: break-all; cursor: pointer; }
+:root[data-theme="dark"] .ev-desc-view a { color: #74B3F2; }
+.ev-loc-row { display: flex; align-items: center; gap: 8px; }
+.ev-loc-row input { flex: 1; min-width: 0; }

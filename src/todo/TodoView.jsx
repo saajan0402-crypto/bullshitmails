@@ -6,9 +6,10 @@ import DueView from './DueView.jsx';
 import Archive from './Archive.jsx';
 import Memos from './Memos.jsx';
 import Lists from './Lists.jsx';
+import Sortable from './Sortable.jsx';
 import { PALETTE, accentOf, setTodoBase, SCOPE_LABEL } from './util.js';
 import { useBack } from '../back.js';
-import { MobileHeader, useLongPress } from '../mobile/Mobile.jsx';
+import { MobileHeader } from '../mobile/Mobile.jsx';
 
 const api = window.bsm;
 const TABS = [['dashboard', 'ダッシュボード'], ['due', '期限'], ['archive', 'アーカイブ'], ['memo', 'メモ']];
@@ -100,10 +101,12 @@ function SyncDot({ status }) {
   return <span className="td-sync" title={text}><span className={'td-dot ' + tone} />{text}</span>;
 }
 
-function ListRow({ p, n, over, onTap, onLong }) {
-  const lp = useLongPress(onLong, onTap);
+// PCの左のリスト：クリックでそのリストへ、ドラッグで並べ替え、右クリックでメニュー
+function ListRow({ p, n, over, onTap, onLong, pressProps, style, dragging }) {
   return (
-    <button className="td-listrow" {...lp}>
+    <button className={'td-listrow' + (dragging ? ' dragging' : '')} style={style} title="ドラッグで並べ替え・右クリックでメニュー"
+      onPointerDown={pressProps.onPointerDown} onClickCapture={pressProps.onClickCapture} onClick={onTap}
+      onContextMenu={e => { e.preventDefault(); onLong(); }}>
       <span className="td-swatch" style={{ background: accentOf(p.color) }} />
       <span className="td-listname">{p.name}</span>
       {n > 0 && <span className={'td-listn' + (over ? ' over' : '')}>{n}</span>}
@@ -164,7 +167,7 @@ function TodoConnected({ baseUrl, showToast, mobile, theme, onTheme, scope, setS
 
   const body = (
     <>
-      {tab === 'dashboard' && <Dashboard scope={scope} data={data} actions={actions} onGoMemo={() => setTab('memo')} />}
+      {tab === 'dashboard' && <Dashboard scope={scope} data={data} actions={actions} onGoMemo={() => setTab('memo')} mobile={mobile} />}
       {tab === 'due' && <DueView data={data} actions={actions} />}
       {tab === 'archive' && <Archive scope={scope} data={data} actions={actions} />}
       {tab === 'memo' && <Memos scope={scope} data={data} actions={actions} />}
@@ -213,10 +216,13 @@ function TodoConnected({ baseUrl, showToast, mobile, theme, onTheme, scope, setS
         <div className={'td-m-body tab-' + tab} ref={mainRef}>
           {body}
           {tab === 'dashboard' && (
-            <div className="td-m-foot">
-              <button className="m-chip-btn" onClick={() => setTab('lists')}>リストを管理</button>
-              <button className="m-chip-btn" onClick={addList}>＋ リストを追加</button>
-            </div>
+            <>
+              <div className="td-m-hint">リストの見出しを長押しして動かすと並べ替えできます</div>
+              <div className="td-m-foot">
+                <button className="m-chip-btn" onClick={() => setTab('lists')}>リストを管理</button>
+                <button className="m-chip-btn" onClick={addList}>＋ リストを追加</button>
+              </div>
+            </>
           )}
           <div style={{ height: 110 }} />
         </div>
@@ -250,15 +256,17 @@ function TodoConnected({ baseUrl, showToast, mobile, theme, onTheme, scope, setS
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>タスクを追加
           </button>
           <div className="nav-label"><span className="tag-sticker">LISTS</span>{scope === 'private' ? 'リスト' : '案件'}</div>
-          {projects.map(p => {
-            const open = openOf(p.id);
-            return <ListRow key={p.id} p={p} n={open.length} over={open.some(t => t.due && t.due < T)} onTap={() => scrollToList(p.id)} onLong={() => listMenu(p)} />;
-          })}
+          <Sortable tag="div" className="td-lists" items={projects} onReorder={(from, to) => actions.reorderProjects(projects, from, to)}
+            renderItem={(p, i, { pressProps, style, dragging }) => {
+              const open = openOf(p.id);
+              return <ListRow key={p.id} p={p} n={open.length} over={open.some(t => t.due && t.due < T)} onTap={() => scrollToList(p.id)} onLong={() => listMenu(p)}
+                pressProps={pressProps} style={style} dragging={dragging} />;
+            }} />
           {projects.length === 0 && <div className="tree-empty">まだありません</div>}
           <button className="nav-add" onClick={addList}>＋ {scope === 'private' ? 'リスト' : '案件'}を追加</button>
           <button className={'td-manage' + (tab === 'lists' ? ' on' : '')} onClick={() => setTab('lists')}>リストを管理・同期の状態</button>
           <div className="spacer" />
-          <div className="tree-hint">Webアプリ版と同じデータです。どちらで変えても同期されます。右クリックでリストのメニュー。</div>
+          <div className="tree-hint">Webアプリ版と同じデータです。どちらで変えても同期されます。リストはドラッグで並べ替え、右クリックでメニュー。</div>
         </aside>
         <section className={'card td-main tab-' + tab} ref={mainRef}>{body}</section>
       </div>
