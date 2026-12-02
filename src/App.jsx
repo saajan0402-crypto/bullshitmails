@@ -329,6 +329,17 @@ export default function App() {
     }
   }), [accounts, view, loadView, removeFromList, showToast]);
 
+  // 一覧の各行に渡す関数は「ずっと同じもの」にする（行を描き直さずに済むように）。中身は最新の act を呼ぶ
+  const msgLongRef = useRef(null);
+  const rowCb = useMemo(() => ({
+    copy: t => actRef.current.copy(t),
+    archive: m => actRef.current.archive(m),
+    long: m => msgLongRef.current && msgLongRef.current(m),
+    context: (e, m) => { e.preventDefault(); e.stopPropagation(); setMenu(null); setCtx({ x: e.clientX, y: e.clientY, m }); }
+  }), []);
+  const minute = Math.floor(Date.now() / 60000);
+  const accountsById = useMemo(() => Object.fromEntries(accounts.map(a => [a.id, a])), [accounts]);
+
   // 設定ファイルを読み込んだら画面にも反映し、パスワードが必要なアカウントを順に聞く
   const onImported = useCallback(r => {
     setAccounts(r.accounts); setRules(r.rules); setSettings(r.settings);
@@ -362,7 +373,6 @@ export default function App() {
   if (!boot) return <div className="app" />;
 
 
-  const accountsById = Object.fromEntries(accounts.map(a => [a.id, a]));
   const room = winW - 56 - 32; // 左右の余白と仕切り2本
   const sideMax = Math.max(160, Math.min(420, room - widths.list - READER_MIN));
   const sideW = Math.min(Math.max(160, widths.side), sideMax);
@@ -486,7 +496,7 @@ export default function App() {
         onClick: () => { act.move(m, f.path); if (after) after(); }
       }))
     });
-    const messageSheet = m => setSheet({
+    const messageSheet = msgLongRef.current = m => setSheet({
       title: m.subject || '(件名なし)',
       items: [
         { label: m.seen ? '未読にする' : '既読にする', icon: <IconMail size={18} />, onClick: () => act.toggleSeen(m) },
@@ -576,7 +586,7 @@ export default function App() {
             settings={settings} unreadOnly={unreadOnly} refreshing={refreshing} act={act} theme={theme} onTheme={onTheme}
             update={update} onInstallUpdate={() => api.installUpdate()}
             onTab={tab => setView({ tab, mailbox: INBOX })}
-            onOpen={setSelected} onMessageLong={messageSheet}
+            onOpen={setSelected} onMessageLong={rowCb.long} onCopy={rowCb.copy} onArchive={rowCb.archive} minute={minute}
             onToggleUnread={() => setUnreadOnly(x => !x)}
             onClearSearch={() => setSearch({ q: '', results: null, busy: false })}
             onFixPassword={a => setAccountDialog({ account: a, needsPassword: true })}
@@ -644,11 +654,11 @@ export default function App() {
           <MessageList
             width={listW}
             view={view} messages={shown} loading={loading || search.busy} search={search}
-            accountsById={accountsById} selected={selected} unreadOnly={unreadOnly} showPreview={!!settings.showPreview}
+            accountsById={accountsById} selected={selected} unreadOnly={unreadOnly} showPreview={!!settings.showPreview} minute={minute}
             onToggleUnread={() => setUnreadOnly(x => !x)}
             onSelect={setSelected}
-            onCopy={act.copy}
-            onContext={(e, m) => { e.preventDefault(); e.stopPropagation(); setMenu(null); setCtx({ x: e.clientX, y: e.clientY, m }); }}
+            onCopy={rowCb.copy}
+            onContext={rowCb.context}
             onClearSearch={() => setSearch({ q: '', results: null, busy: false })}
           />
           <Splitter label="メール一覧の幅" value={listW} min={280} max={listMax}

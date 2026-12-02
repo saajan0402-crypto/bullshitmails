@@ -234,3 +234,6 @@ html.mobile .cal-main.m-cal-setup .cal-setup { margin: 0 12px 24px; padding: 20p
 .m-swipe-bg.to-right { justify-content: flex-start; }
 .m-swipe-label { display: inline-flex; align-items: center; gap: 8px; }
 .m-list-hint { text-align: center; font-size: 11px; color: var(--muted); padding: 12px 0 0; }
+
+/* 画面の外にある行は、見えるまで配置・描画の計算を省く（数百通あっても軽く） */
+.m-row-wrap { content-visibility: auto; contain-intrinsic-size: auto 76px; }

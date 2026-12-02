@@ -13,7 +13,15 @@ const out = path.join(root, 'dist-mobile');
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
 
 fs.rmSync(out, { recursive: true, force: true });
-await viteBuild({ configFile: path.join(root, 'vite.config.mjs'), build: { outDir: out, emptyOutDir: true }, logLevel: 'warn' });
+// スマホでは日本語フォント（Noto Sans JP・約12MB）を同梱せず、Android に最初から入っている同じデザインの
+// Noto Sans CJK JP を使う。アプリが小さくなり、起動時のスタイル読み込みも軽くなる。
+const systemJpFont = {
+  name: 'bsj-system-jp-font',
+  enforce: 'pre',
+  resolveId(id) { return id.startsWith('@fontsource/noto-sans-jp') ? '\0bsj-empty.css' : null; },
+  load(id) { return id === '\0bsj-empty.css' ? '' : null; }
+};
+await viteBuild({ configFile: path.join(root, 'vite.config.mjs'), plugins: [systemJpFont], build: { outDir: out, emptyOutDir: true }, logLevel: 'warn' });
 
 // Node側：依存ライブラリごと1ファイルにまとめる（node_modules を丸ごと入れるより起動が速く、アプリも小さい）
 const nodeDir = path.join(out, 'nodejs');

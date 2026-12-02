@@ -1,7 +1,7 @@
 {
   "name": "bullshitmails",
   "productName": "BullShitJobs",
-  "version": "0.10.0",
+  "version": "0.10.1",
   "description": "BullShitJobs — BullShitMails + BullShitCalendars",
   "main": "app/main.js",
   "author": "pandy",

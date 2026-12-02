@@ -1,7 +1,7 @@
 // スマホ版の画面（メール一覧・メールを読む・フォルダ・下のナビ・長押しメニュー）
-import React, { useEffect, useRef, useState } from 'react';
+import React, { memo, useEffect, useRef, useState } from 'react';
 import { useBack } from '../back.js';
-import { formatTime, formatFull, msgKey, folderDisplay, mailboxLabel, SPECIAL_ORDER, buildFolderTree, initial, fmtAddr, fmtSize } from '../util.js';
+import { formatTime, formatFull, msgKey, folderDisplay, mailboxLabel, SPECIAL_ORDER, buildFolderTree, initial, fmtAddr, fmtSize, sameMsg } from '../util.js';
 import {
   IconRefresh, IconSearch, IconSettings, IconReply, IconForward, IconArchive, IconTrash, IconMail, IconPen, IconClip, IconX,
   IconFilter, IconBox, IconFolderLight, IconInbox, IconStar, IconSend, IconDraft, IconBan, IconSun, IconMoon, IconAuto, IconCalendar, IconPlus, IconTodo
@@ -190,7 +190,7 @@ function useSwipe(onSwipe, lp) {
   return { dx, leaving, handlers };
 }
 
-function Row({ m, acc, showAcc, showPreview, onOpen, onLong, onCopy, onArchive }) {
+const Row = memo(function Row({ m, acc, showAcc, showPreview, onOpen, onLong, onCopy, onArchive }) {
   const lp = useLongPress(() => onLong(m), () => onOpen(m));
   const { dx, leaving, handlers } = useSwipe(() => onArchive(m), lp);
   const [copied, setCopied] = useState(false);
@@ -230,7 +230,8 @@ function Row({ m, acc, showAcc, showPreview, onOpen, onLong, onCopy, onArchive }
     </div>
     </div>
   );
-}
+}, (a, b) => sameMsg(a.m, b.m) && a.acc === b.acc && a.showAcc === b.showAcc && a.showPreview === b.showPreview && a.minute === b.minute
+  && a.onOpen === b.onOpen && a.onLong === b.onLong && a.onCopy === b.onCopy && a.onArchive === b.onArchive);
 
 // ---------- 引っぱって更新 ----------
 function usePullToRefresh(ref, onRefresh) {
@@ -338,7 +339,7 @@ export function MailHome(p) {
           <div className="m-card">
             {messages.map(m => (
               <Row key={msgKey(m)} m={m} acc={accountsById[m.accountId]} showAcc={view.tab === 'all' && accounts.length > 1}
-                showPreview={!!settings.showPreview} onOpen={p.onOpen} onLong={p.onMessageLong} onCopy={act.copy} onArchive={act.archive} />
+                showPreview={!!settings.showPreview} minute={p.minute} onOpen={p.onOpen} onLong={p.onMessageLong} onCopy={p.onCopy} onArchive={p.onArchive} />
             ))}
           </div>
         )}

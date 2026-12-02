@@ -124,3 +124,13 @@ export function buildFolderTree(mailboxes, extraPaths = []) {
 function guessDelimiter(p) {
   return /^INBOX\./.test(p) ? '.' : '/';
 }
+
+// 一覧の1行として見た目が同じか（受信のたびに新しいオブジェクトが届いても、変わっていなければ描き直さない）
+const ROW_FIELDS = ['uid', 'accountId', 'mailbox', 'seen', 'flagged', 'subject', 'date', 'preview', 'otp', 'hasAttachments'];
+export function sameMsg(a, b) {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  for (const f of ROW_FIELDS) if (a[f] !== b[f]) return false;
+  const fa = a.from || {}, fb = b.from || {};
+  return fa.name === fb.name && fa.address === fb.address;
+}

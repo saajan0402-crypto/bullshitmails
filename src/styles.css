@@ -14,7 +14,7 @@
   --danger: #C92A2A;
   --ok: #2B8A3E;
   --radius: 16px;
-  --font: Inter, 'Noto Sans JP', 'Yu Gothic UI', 'Meiryo UI', sans-serif;
+  --font: Inter, 'Noto Sans JP', 'Noto Sans CJK JP', 'Yu Gothic UI', 'Meiryo UI', sans-serif;
   --marker: 'Permanent Marker', cursive;
   --stencil: 'Archivo Black', Inter, sans-serif;
   --ink-fixed: #16181B;
@@ -523,3 +523,6 @@ body.resizing iframe { pointer-events: none; }
 :root[data-theme="dark"] .ev-desc-view a { color: #74B3F2; }
 .ev-loc-row { display: flex; align-items: center; gap: 8px; }
 .ev-loc-row input { flex: 1; min-width: 0; }
+
+/* 画面の外にあるメール行は、見えるまで配置・描画の計算を省く */
+.list-body .item { content-visibility: auto; contain-intrinsic-size: auto 78px; }
