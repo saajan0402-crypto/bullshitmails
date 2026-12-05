@@ -134,3 +134,13 @@ export function sameMsg(a, b) {
   const fa = a.from || {}, fb = b.from || {};
   return fa.name === fb.name && fa.address === fb.address;
 }
+
+// BullShitJobs の中のアプリ（画面）。タイトルは BullShit○○ でそろえる
+export const MODES = {
+  mail: { word: 'Mails', title: 'BullShitMails', theme: 'themeMail' },
+  calendar: { word: 'Calendars', title: 'BullShitCalendars', theme: 'themeCalendar' },
+  todo: { word: 'Todo&Memo', title: 'BullShit Todo&Memo', theme: 'themeTodo' },
+  timecards: { word: 'Timecards', title: 'BullShitTimecards', theme: 'themeTimecards' },
+  projects: { word: 'Projects', title: 'BullShitProjects', theme: 'themeProjects' }
+};
+export const modeInfo = m => MODES[m] || MODES.mail;

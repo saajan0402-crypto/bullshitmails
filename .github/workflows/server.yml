@@ -1,0 +1,47 @@
+name: Deploy company server (Cloudflare)
+
+# 会社用サーバー（BullShitTimecards / BullShitProjects）を Cloudflare Workers に出す。
+# server/ か計算ロジック（src/biz/labor.js）が変わって main / release に push されたとき、または手動で実行。
+# 必要な GitHub Secrets：CLOUDFLARE_API_TOKEN（テンプレート「Edit Cloudflare Workers」で作ったトークン）
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, release]
+    paths: ['server/**', 'src/biz/labor.js', '.github/workflows/server.yml']
+
+concurrency:
+  group: server-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+    steps:
+      - name: Check the token
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "::warning::CLOUDFLARE_API_TOKEN が未設定のため、サーバーの公開をとばしました"
+            echo "SKIP=1" >> "$GITHUB_ENV"
+          fi
+      - uses: actions/checkout@v5
+        if: env.SKIP != '1'
+      - uses: actions/setup-node@v5
+        if: env.SKIP != '1'
+        with:
+          node-version: 22
+      - name: Install
+        if: env.SKIP != '1'
+        working-directory: server
+        run: npm ci --no-audit --no-fund
+      # テーブルは何度流しても壊れない（IF NOT EXISTS）。トークンにD1の権限がなければとばす
+      - name: Database schema
+        if: env.SKIP != '1'
+        working-directory: server
+        continue-on-error: true
+        run: npx wrangler d1 execute bullshitjobs-biz --remote --file=schema.sql
+      - name: Deploy
+        if: env.SKIP != '1'
+        working-directory: server
+        run: npx wrangler deploy

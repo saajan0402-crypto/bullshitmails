@@ -178,6 +178,13 @@ function registerIpc() {
     shell.showItemInFolder(r.filePath);
     return r.filePath;
   });
+  handle('file:saveText', async (name, text) => {
+    const r = await dialog.showSaveDialog(win, { defaultPath: path.join(app.getPath('downloads'), String(name).replace(/[\\/:*?"<>|]/g, '_')) });
+    if (r.canceled || !r.filePath) return null;
+    fs.writeFileSync(r.filePath, String(text));
+    shell.showItemInFolder(r.filePath);
+    return r.filePath;
+  });
   handle('config:exportFile', async () => {
     const data = service.handlers['config:export']();
     const stamp = new Date().toISOString().slice(0, 10);

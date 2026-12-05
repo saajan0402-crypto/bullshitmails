@@ -1,0 +1,546 @@
+// BullShitJobs 会社用サーバー（Cloudflare Worker + D1）
+// BullShitTimecards（出退勤・有給・申請・アラート用データ）と BullShitProjects（案件）を社員みんなで共有する。
+//
+// 認証：端末ごとの合言葉（Bearer トークン）。サーバーには SHA-256 だけ保存する。
+// - 最初の1回だけ /api/setup で管理者を作れる（社員が1人もいないときだけ）
+// - 以降は管理者が社員ごとに「招待コード」を発行し、社員は /api/join で自分の端末を登録する
+// 打刻はサーバーの時刻で記録する（客観的な記録）。管理者の直接修正や申請の承認は audit に残す。
+
+import { autoGrants, leaveLedger, leaveDays, jstDate, withDefaults, addDays } from '../../src/biz/labor.js';
+
+const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
+const err = (status, error) => json({ error }, status);
+class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
+const fail = (status, msg) => { throw new HttpError(status, msg); };
+const nowIso = () => new Date().toISOString();
+const uid = () => crypto.randomUUID();
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const YM = /^\d{4}-\d{2}$/;
+const isIso = v => typeof v === 'string' && !Number.isNaN(Date.parse(v));
+
+async function sha256(s) {
+  const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
+  return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
+}
+function randomToken() {
+  const b = crypto.getRandomValues(new Uint8Array(32));
+  return btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+const CODE_ABC = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+function inviteCode() {
+  const b = crypto.getRandomValues(new Uint8Array(10));
+  const s = [...b].map(x => CODE_ABC[x % CODE_ABC.length]).join('');
+  return s.slice(0, 5) + '-' + s.slice(5);
+}
+const normCode = c => String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+
+// ---------- 行の形を画面向けに ----------
+const userOut = (u, full) => {
+  const base = { id: u.id, name: u.name, role: u.role, active: !!u.active };
+  return full ? { ...base, email: u.email, hireDate: u.hire_date, weeklyDays: u.weekly_days, weeklyHours: u.weekly_hours, dailyHours: u.daily_hours } : base;
+};
+const dayOut = r => ({ userId: r.user_id, date: r.date, in: r.clock_in, out: r.clock_out, breaks: JSON.parse(r.breaks || '[]'), note: r.note, updatedBy: r.updated_by, updatedAt: r.updated_at });
+const leaveOut = r => ({ id: r.id, userId: r.user_id, date: r.date, kind: r.kind, unit: r.unit, hours: r.hours, requestId: r.request_id });
+const grantOut = r => ({ id: r.id, userId: r.user_id, date: r.grant_date, days: r.days, source: r.source, note: r.note, deleted: !!r.deleted });
+const reqOut = r => ({ id: r.id, userId: r.user_id, type: r.type, date: r.date, payload: JSON.parse(r.payload || '{}'), reason: r.reason, status: r.status, decidedBy: r.decided_by, decidedAt: r.decided_at, comment: r.comment, createdAt: r.created_at });
+const projOut = r => ({ ...JSON.parse(r.data), id: r.id, rev: r.rev, createdBy: r.created_by, createdAt: r.created_at, updatedBy: r.updated_by, updatedAt: r.updated_at });
+
+// ---------- DB ----------
+const all = async (db, sql, ...p) => (await db.prepare(sql).bind(...p).all()).results || [];
+const one = (db, sql, ...p) => db.prepare(sql).bind(...p).first();
+const run = (db, sql, ...p) => db.prepare(sql).bind(...p).run();
+
+async function getSettings(db) {
+  const rows = await all(db, 'SELECT k, v FROM settings');
+  const s = {};
+  for (const r of rows) { try { s[r.k] = JSON.parse(r.v); } catch (e) { /* noop */ } }
+  return withDefaults(s);
+}
+async function audit(db, actor, target, date, action, detail) {
+  await run(db, 'INSERT INTO audit (actor_id, target_user, date, action, detail, at) VALUES (?, ?, ?, ?, ?, ?)', actor, target, date, action, JSON.stringify(detail || {}), nowIso());
+}
+
+async function issueDevice(db, userId, name) {
+  const token = randomToken();
+  await run(db, 'INSERT INTO devices (token_hash, user_id, name, created_at, last_seen) VALUES (?, ?, ?, ?, ?)', await sha256(token), userId, String(name || '').slice(0, 60), nowIso(), nowIso());
+  return token;
+}
+
+async function authUser(req, db) {
+  const m = (req.headers.get('authorization') || '').match(/^Bearer\s+(.+)$/i);
+  if (!m) fail(401, 'ログインが必要です');
+  const h = await sha256(m[1].trim());
+  const dev = await one(db, 'SELECT * FROM devices WHERE token_hash = ?', h);
+  if (!dev || dev.revoked) fail(401, 'この端末は登録が取り消されています。管理者に招待コードをもらってください');
+  const user = await one(db, 'SELECT * FROM users WHERE id = ?', dev.user_id);
+  if (!user || !user.active) fail(403, 'このアカウントは無効になっています');
+  if (!dev.last_seen || Date.now() - Date.parse(dev.last_seen) > 3600e3) await run(db, 'UPDATE devices SET last_seen = ? WHERE token_hash = ?', nowIso(), h);
+  return user;
+}
+const requireAdmin = u => { if (u.role !== 'admin') fail(403, '管理者だけができる操作です'); };
+
+// 法定の有給を自動で付与（入社日から今日まで。削除済みの自動付与は作り直さない）
+async function ensureAutoGrants(db, users) {
+  const today = jstDate();
+  const stmts = [];
+  for (const u of users) {
+    if (!u.hire_date || !u.active) continue;
+    for (const g of autoGrants(u.hire_date, u.weekly_days, u.weekly_hours, today)) {
+      stmts.push(db.prepare("INSERT OR IGNORE INTO grants (id, user_id, grant_date, days, source, note, created_at) VALUES (?, ?, ?, ?, 'auto', '法定の自動付与', ?)").bind(uid(), u.id, g.date, g.days, nowIso()));
+    }
+  }
+  for (let i = 0; i < stmts.length; i += 50) await db.batch(stmts.slice(i, i + 50));
+}
+
+// ---------- 打刻 ----------
+async function openDay(db, userId) {
+  const since = addDays(jstDate(), -2);
+  return one(db, 'SELECT * FROM days WHERE user_id = ? AND date >= ? AND clock_in IS NOT NULL AND clock_out IS NULL ORDER BY date DESC LIMIT 1', userId, since);
+}
+async function punch(db, user, kind) {
+  const now = nowIso();
+  const today = jstDate();
+  let open = await openDay(db, user.id);
+  // 24時間以上前の出勤のまま（打刻漏れ）は「勤務中」とみなさない
+  if (open && Date.now() - Date.parse(open.clock_in) > 24 * 3600e3) open = null;
+  const save = async (date, cin, cout, breaks) => {
+    await run(db, `INSERT INTO days (user_id, date, clock_in, clock_out, breaks, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(user_id, date) DO UPDATE SET clock_in = excluded.clock_in, clock_out = excluded.clock_out, breaks = excluded.breaks, updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
+      user.id, date, cin, cout, JSON.stringify(breaks), user.id, now);
+    return dayOut(await one(db, 'SELECT * FROM days WHERE user_id = ? AND date = ?', user.id, date));
+  };
+  if (kind === 'in') {
+    if (open) fail(409, 'すでに出勤中です');
+    const cur = await one(db, 'SELECT * FROM days WHERE user_id = ? AND date = ?', user.id, today);
+    if (cur && cur.clock_in) {
+      if (!cur.clock_out) fail(409, '今日の出勤は打刻済みです');
+      // 同じ日にもう一度出勤：退勤〜再出勤の間は休憩として扱う
+      const breaks = JSON.parse(cur.breaks || '[]'); breaks.push({ s: cur.clock_out, e: now });
+      return save(today, cur.clock_in, null, breaks);
+    }
+    return save(today, now, null, []);
+  }
+  if (!open) fail(409, '出勤していません');
+  const breaks = JSON.parse(open.breaks || '[]');
+  const onBreak = breaks.some(b => !b.e);
+  if (kind === 'out') {
+    for (const b of breaks) if (!b.e) b.e = now;
+    return save(open.date, open.clock_in, now, breaks);
+  }
+  if (kind === 'break_start') { if (onBreak) fail(409, 'すでに休憩中です'); breaks.push({ s: now, e: null }); return save(open.date, open.clock_in, null, breaks); }
+  if (kind === 'break_end') { if (!onBreak) fail(409, '休憩中ではありません'); for (const b of breaks) if (!b.e) b.e = now; return save(open.date, open.clock_in, null, breaks); }
+  fail(400, '打刻の種類が正しくありません');
+}
+
+function validDayPayload(date, p) {
+  if (!p || typeof p !== 'object') fail(400, '内容が正しくありません');
+  const cin = p.in == null ? null : p.in, cout = p.out == null ? null : p.out;
+  if (cin != null && !isIso(cin)) fail(400, '出勤時刻が正しくありません');
+  if (cout != null && !isIso(cout)) fail(400, '退勤時刻が正しくありません');
+  if (cout && !cin) fail(400, '出勤時刻を入れてください');
+  if (cin && cout && Date.parse(cout) <= Date.parse(cin)) fail(400, '退勤は出勤より後にしてください');
+  if (cin && Date.parse(cout || cin) - Date.parse(cin) > 36 * 3600e3) fail(400, '勤務が36時間を超えています');
+  if (cin && jstDate(cin) !== date) fail(400, '出勤時刻の日付が違います');
+  const breaks = Array.isArray(p.breaks) ? p.breaks : [];
+  if (breaks.length > 20) fail(400, '休憩が多すぎます');
+  for (const b of breaks) {
+    if (!isIso(b.s) || (b.e != null && !isIso(b.e))) fail(400, '休憩の時刻が正しくありません');
+    if (b.e && Date.parse(b.e) <= Date.parse(b.s)) fail(400, '休憩の終わりは始まりより後にしてください');
+    if (cin && Date.parse(b.s) < Date.parse(cin)) fail(400, '休憩が出勤より前になっています');
+    if (cout && b.e && Date.parse(b.e) > Date.parse(cout)) fail(400, '休憩が退勤より後になっています');
+  }
+  return { in: cin, out: cout, breaks: breaks.map(b => ({ s: b.s, e: b.e || null })), note: String(p.note || '').slice(0, 200) };
+}
+async function writeDay(db, actor, userId, date, d, action, extra) {
+  const before = await one(db, 'SELECT * FROM days WHERE user_id = ? AND date = ?', userId, date);
+  if (!d.in) {
+    await run(db, 'DELETE FROM days WHERE user_id = ? AND date = ?', userId, date);
+  } else {
+    await run(db, `INSERT INTO days (user_id, date, clock_in, clock_out, breaks, note, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(user_id, date) DO UPDATE SET clock_in = excluded.clock_in, clock_out = excluded.clock_out, breaks = excluded.breaks, note = excluded.note, updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
+      userId, date, d.in, d.out, JSON.stringify(d.breaks), d.note || '', actor.id, nowIso());
+  }
+  await audit(db, actor.id, userId, date, action, { before: before ? dayOut(before) : null, after: d.in ? d : null, ...extra });
+}
+
+// ---------- 休暇 ----------
+function validLeave(p) {
+  const kind = p.kind === 'special' ? 'special' : 'paid';
+  if (!['full', 'am', 'pm', 'hour'].includes(p.unit)) fail(400, '休暇の単位が正しくありません');
+  const hours = p.unit === 'hour' ? Number(p.hours) : null;
+  if (p.unit === 'hour' && !(hours >= 1 && hours <= 8 && Number.isInteger(hours))) fail(400, '時間単位は1〜8時間で入れてください');
+  return { kind, unit: p.unit, hours };
+}
+async function checkPaidBalance(db, settings, userId, date, leave) {
+  if (leave.kind !== 'paid') return;
+  const u = await one(db, 'SELECT * FROM users WHERE id = ?', userId);
+  await ensureAutoGrants(db, [u]);
+  const grants = (await all(db, 'SELECT * FROM grants WHERE user_id = ? AND deleted = 0', userId)).map(grantOut);
+  const leaves = (await all(db, 'SELECT * FROM leaves WHERE user_id = ? AND deleted = 0', userId)).map(leaveOut);
+  const daily = u.daily_hours || settings.stdHoursPerDay;
+  const r = leaveLedger({ grants, leaves: [...leaves, { ...leave, date }], dailyHours: daily, today: date });
+  if (r.uncovered.length) fail(409, `有給の残日数が足りません（${date} 時点の残り ${leaveLedger({ grants, leaves, dailyHours: daily, today: date }).balance}日）`);
+}
+async function addLeave(db, actor, userId, date, leave, requestId) {
+  if (leave.unit !== 'hour') {
+    const dup = await one(db, "SELECT id FROM leaves WHERE user_id = ? AND date = ? AND deleted = 0 AND unit != 'hour' AND (unit = 'full' OR ? = 'full' OR unit = ?)", userId, date, leave.unit, leave.unit);
+    if (dup) fail(409, 'その日はすでに休暇が入っています');
+  }
+  const id = uid();
+  await run(db, 'INSERT INTO leaves (id, user_id, date, kind, unit, hours, request_id, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', id, userId, date, leave.kind, leave.unit, leave.hours, requestId || null, actor.id, nowIso());
+  await audit(db, actor.id, userId, date, 'leave.add', { ...leave, requestId });
+  return id;
+}
+
+// ---------- 案件 ----------
+const STATUSES = ['lead', 'won', 'active', 'done', 'lost'];
+function validProject(p) {
+  const name = String(p.name || '').trim().slice(0, 120);
+  if (!name) fail(400, '案件名を入れてください');
+  const status = STATUSES.includes(p.status) ? p.status : 'lead';
+  const prob = Math.max(0, Math.min(100, Math.round(Number(p.probability ?? 50) || 0)));
+  const months = (Array.isArray(p.months) ? p.months : []).slice(0, 240).map(m => {
+    if (!YM.test(m.ym || '')) fail(400, '月の形が正しくありません');
+    const num = v => { const n = Math.round(Number(v) || 0); if (Math.abs(n) > 1e12) fail(400, '金額が大きすぎます'); return n; };
+    return { ym: m.ym, revenue: num(m.revenue), cost: num(m.cost), note: String(m.note || '').slice(0, 100) };
+  });
+  const seen = new Set();
+  for (const m of months) { if (seen.has(m.ym)) fail(400, `同じ月（${m.ym}）が2つあります`); seen.add(m.ym); }
+  months.sort((a, b) => a.ym.localeCompare(b.ym));
+  return {
+    name, status, probability: prob, months,
+    client: String(p.client || '').trim().slice(0, 120),
+    ownerId: p.ownerId ? String(p.ownerId) : null,
+    category: String(p.category || '').trim().slice(0, 60),
+    note: String(p.note || '').slice(0, 4000)
+  };
+}
+
+// ---------- ルーティング ----------
+async function handle(req, env) {
+  const url = new URL(req.url);
+  const path = url.pathname.replace(/\/+$/, '');
+  const method = req.method;
+  const db = env.DB;
+  const body = async () => { try { return await req.json(); } catch (e) { return {}; } };
+  const q = k => url.searchParams.get(k);
+
+  if (path === '/api/health') {
+    const n = await one(db, 'SELECT COUNT(*) AS n FROM users');
+    return json({ ok: true, app: 'bullshitjobs-biz', version: 1, ready: (n && n.n) > 0 });
+  }
+  if (path === '/api/setup' && method === 'POST') {
+    const b = await body();
+    const n = await one(db, 'SELECT COUNT(*) AS n FROM users');
+    if (n && n.n > 0) fail(409, 'すでに初期設定が済んでいます。管理者に招待コードをもらってください');
+    const name = String(b.name || '').trim().slice(0, 60);
+    if (!name) fail(400, 'お名前を入れてください');
+    const id = uid();
+    await run(db, "INSERT INTO users (id, name, email, role, hire_date, created_at) VALUES (?, ?, ?, 'admin', ?, ?)", id, name, String(b.email || '').slice(0, 120), DATE.test(b.hireDate || '') ? b.hireDate : null, nowIso());
+    if (b.companyName) await run(db, 'INSERT OR REPLACE INTO settings (k, v) VALUES (?, ?)', 'companyName', JSON.stringify(String(b.companyName).slice(0, 80)));
+    const token = await issueDevice(db, id, b.device);
+    await audit(db, id, id, null, 'setup', { name });
+    return json({ token, user: userOut(await one(db, 'SELECT * FROM users WHERE id = ?', id), true) });
+  }
+  if (path === '/api/join' && method === 'POST') {
+    const b = await body();
+    const code = normCode(b.code);
+    if (code.length !== 10) fail(400, '招待コードは10文字です（例：ABCDE-FGH23）');
+    const h = await sha256(code);
+    const inv = await one(db, 'SELECT * FROM invites WHERE code_hash = ?', h);
+    if (!inv || inv.used_at) fail(403, '招待コードが違うか、すでに使われています');
+    if (Date.parse(inv.expires_at) < Date.now()) fail(403, '招待コードの期限が切れています。管理者にもう一度発行してもらってください');
+    const user = await one(db, 'SELECT * FROM users WHERE id = ?', inv.user_id);
+    if (!user || !user.active) fail(403, 'このアカウントは無効になっています');
+    const r = await run(db, 'UPDATE invites SET used_at = ? WHERE code_hash = ? AND used_at IS NULL', nowIso(), h);
+    if (!r.meta || r.meta.changes !== 1) fail(403, '招待コードはすでに使われています');
+    const token = await issueDevice(db, user.id, b.device);
+    await audit(db, user.id, user.id, null, 'device.join', { device: b.device || '' });
+    return json({ token, user: userOut(user, true) });
+  }
+
+  if (!path.startsWith('/api/')) return err(404, 'Not found');
+  const me = await authUser(req, db);
+  const admin = me.role === 'admin';
+  const settings = await getSettings(db);
+  // 他の人のデータを見るのは管理者だけ
+  const targetUser = id => { if (!id || id === 'me' || id === me.id) return me.id; requireAdmin(me); return id; };
+
+  if (path === '/api/me' && method === 'GET') {
+    return json({ user: userOut(me, true), settings, isAdmin: admin });
+  }
+  if (path === '/api/me/logout' && method === 'POST') {
+    const m = (req.headers.get('authorization') || '').match(/^Bearer\s+(.+)$/i);
+    await run(db, 'UPDATE devices SET revoked = 1 WHERE token_hash = ?', await sha256(m[1].trim()));
+    return json({ ok: true });
+  }
+  if (path === '/api/users' && method === 'GET') {
+    const rows = await all(db, 'SELECT * FROM users ORDER BY active DESC, created_at');
+    return json({ users: rows.map(u => userOut(u, admin)) });
+  }
+
+  // ----- 出退勤 -----
+  if (path === '/api/punch' && method === 'POST') {
+    const b = await body();
+    const day = await punch(db, me, b.kind);
+    await audit(db, me.id, me.id, day.date, 'punch.' + b.kind, { at: nowIso() });
+    return json({ day });
+  }
+  if (path === '/api/overview' && method === 'GET') {
+    const from = DATE.test(q('from') || '') ? q('from') : addDays(jstDate(), -400);
+    const who = q('user') || 'me';
+    let users;
+    if (who === 'all') { requireAdmin(me); users = await all(db, 'SELECT * FROM users WHERE active = 1 ORDER BY created_at'); }
+    else users = [await one(db, 'SELECT * FROM users WHERE id = ?', targetUser(who))];
+    users = users.filter(Boolean);
+    await ensureAutoGrants(db, users);
+    const ids = users.map(u => u.id);
+    const ph = ids.map(() => '?').join(',') || "''";
+    const [days, leaves, grants, reqs] = await Promise.all([
+      all(db, `SELECT * FROM days WHERE user_id IN (${ph}) AND date >= ? ORDER BY date`, ...ids, from),
+      all(db, `SELECT * FROM leaves WHERE user_id IN (${ph}) AND deleted = 0 ORDER BY date`, ...ids),
+      all(db, `SELECT * FROM grants WHERE user_id IN (${ph}) ORDER BY grant_date`, ...ids),
+      all(db, `SELECT * FROM requests WHERE user_id IN (${ph}) AND (status = 'pending' OR created_at >= ?) ORDER BY created_at DESC`, ...ids, addDays(jstDate(), -120))
+    ]);
+    return json({
+      users: users.map(u => userOut(u, true)), settings,
+      days: days.map(dayOut), leaves: leaves.map(leaveOut), grants: grants.map(grantOut), requests: reqs.map(reqOut),
+      serverTime: nowIso()
+    });
+  }
+
+  // 申請
+  if (path === '/api/requests' && method === 'GET') {
+    const status = q('status');
+    const rows = admin && q('scope') === 'all'
+      ? await all(db, `SELECT * FROM requests ${status ? 'WHERE status = ?' : ''} ORDER BY created_at DESC LIMIT 300`, ...(status ? [status] : []))
+      : await all(db, `SELECT * FROM requests WHERE user_id = ? ${status ? 'AND status = ?' : ''} ORDER BY created_at DESC LIMIT 300`, me.id, ...(status ? [status] : []));
+    return json({ requests: rows.map(reqOut) });
+  }
+  if (path === '/api/requests' && method === 'POST') {
+    const b = await body();
+    if (!DATE.test(b.date || '')) fail(400, '日付が正しくありません');
+    let payload;
+    if (b.type === 'fix') payload = validDayPayload(b.date, b.payload);
+    else if (b.type === 'leave') { payload = validLeave(b.payload || {}); await checkPaidBalance(db, settings, me.id, b.date, payload); }
+    else fail(400, '申請の種類が正しくありません');
+    const id = uid();
+    await run(db, 'INSERT INTO requests (id, user_id, type, date, payload, reason, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)', id, me.id, b.type, b.date, JSON.stringify(payload), String(b.reason || '').slice(0, 500), nowIso());
+    return json({ request: reqOut(await one(db, 'SELECT * FROM requests WHERE id = ?', id)) });
+  }
+  let m;
+  if ((m = path.match(/^\/api\/requests\/([\w-]+)\/(cancel|decide)$/)) && method === 'POST') {
+    const r = await one(db, 'SELECT * FROM requests WHERE id = ?', m[1]);
+    if (!r) fail(404, '申請が見つかりません');
+    if (r.status !== 'pending') fail(409, 'この申請はすでに処理されています');
+    if (m[2] === 'cancel') {
+      if (r.user_id !== me.id && !admin) fail(403, '自分の申請だけ取り消せます');
+      await run(db, "UPDATE requests SET status = 'cancelled', decided_at = ? WHERE id = ?", nowIso(), r.id);
+    } else {
+      requireAdmin(me);
+      const b = await body();
+      const payload = JSON.parse(r.payload);
+      if (b.approve) {
+        if (r.type === 'fix') await writeDay(db, me, r.user_id, r.date, validDayPayload(r.date, payload), 'day.fix', { requestId: r.id });
+        else { const lv = validLeave(payload); await checkPaidBalance(db, settings, r.user_id, r.date, lv); await addLeave(db, me, r.user_id, r.date, lv, r.id); }
+      }
+      await run(db, 'UPDATE requests SET status = ?, decided_by = ?, decided_at = ?, comment = ? WHERE id = ?', b.approve ? 'approved' : 'rejected', me.id, nowIso(), String(b.comment || '').slice(0, 500), r.id);
+      await audit(db, me.id, r.user_id, r.date, b.approve ? 'request.approve' : 'request.reject', { requestId: r.id, type: r.type });
+    }
+    return json({ request: reqOut(await one(db, 'SELECT * FROM requests WHERE id = ?', r.id)) });
+  }
+
+  // ----- 管理者 -----
+  if ((m = path.match(/^\/api\/admin\/days\/([\w-]+)\/(\d{4}-\d{2}-\d{2})$/)) && method === 'PUT') {
+    requireAdmin(me);
+    const d = validDayPayload(m[2], await body());
+    await writeDay(db, me, m[1], m[2], d, 'day.edit');
+    const row = await one(db, 'SELECT * FROM days WHERE user_id = ? AND date = ?', m[1], m[2]);
+    return json({ day: row ? dayOut(row) : null });
+  }
+  if (path === '/api/admin/leaves' && method === 'POST') {
+    requireAdmin(me);
+    const b = await body();
+    if (!DATE.test(b.date || '')) fail(400, '日付が正しくありません');
+    const lv = validLeave(b);
+    if (!b.force) await checkPaidBalance(db, settings, b.userId, b.date, lv);
+    const id = await addLeave(db, me, b.userId, b.date, lv, null);
+    return json({ leave: leaveOut(await one(db, 'SELECT * FROM leaves WHERE id = ?', id)) });
+  }
+  if ((m = path.match(/^\/api\/admin\/leaves\/([\w-]+)$/)) && method === 'DELETE') {
+    requireAdmin(me);
+    const l = await one(db, 'SELECT * FROM leaves WHERE id = ?', m[1]);
+    if (!l) fail(404, '休暇が見つかりません');
+    await run(db, 'UPDATE leaves SET deleted = 1 WHERE id = ?', l.id);
+    await audit(db, me.id, l.user_id, l.date, 'leave.delete', leaveOut(l));
+    return json({ ok: true });
+  }
+  if (path === '/api/admin/grants' && method === 'POST') {
+    requireAdmin(me);
+    const b = await body();
+    if (!DATE.test(b.date || '')) fail(400, '付与日が正しくありません');
+    const days = Number(b.days);
+    if (!(days > 0 && days <= 40)) fail(400, '日数は0より大きく40以下で入れてください');
+    const id = uid();
+    await run(db, "INSERT INTO grants (id, user_id, grant_date, days, source, note, created_at) VALUES (?, ?, ?, ?, 'manual', ?, ?)", id, b.userId, b.date, days, String(b.note || '').slice(0, 100), nowIso());
+    await audit(db, me.id, b.userId, b.date, 'grant.add', { days, note: b.note });
+    return json({ grant: grantOut(await one(db, 'SELECT * FROM grants WHERE id = ?', id)) });
+  }
+  if ((m = path.match(/^\/api\/admin\/grants\/([\w-]+)$/)) && method === 'DELETE') {
+    requireAdmin(me);
+    const g = await one(db, 'SELECT * FROM grants WHERE id = ?', m[1]);
+    if (!g) fail(404, '付与が見つかりません');
+    await run(db, 'UPDATE grants SET deleted = 1 WHERE id = ?', g.id);
+    await audit(db, me.id, g.user_id, g.grant_date, 'grant.delete', grantOut(g));
+    return json({ ok: true });
+  }
+  if ((m = path.match(/^\/api\/admin\/grants\/([\w-]+)\/restore$/)) && method === 'POST') {
+    requireAdmin(me);
+    await run(db, 'UPDATE grants SET deleted = 0 WHERE id = ?', m[1]);
+    return json({ ok: true });
+  }
+  if (path === '/api/admin/users' && method === 'POST') {
+    requireAdmin(me);
+    const b = await body();
+    const u = userFields(b);
+    const id = uid();
+    await run(db, 'INSERT INTO users (id, name, email, role, hire_date, weekly_days, weekly_hours, daily_hours, active, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)',
+      id, u.name, u.email, u.role, u.hire_date, u.weekly_days, u.weekly_hours, u.daily_hours, nowIso());
+    await audit(db, me.id, id, null, 'user.add', u);
+    return json({ user: userOut(await one(db, 'SELECT * FROM users WHERE id = ?', id), true) });
+  }
+  if ((m = path.match(/^\/api\/admin\/users\/([\w-]+)$/)) && method === 'PUT') {
+    requireAdmin(me);
+    const cur = await one(db, 'SELECT * FROM users WHERE id = ?', m[1]);
+    if (!cur) fail(404, '社員が見つかりません');
+    const b = await body();
+    const u = userFields({ ...userOut(cur, true), ...b });
+    const active = b.active === undefined ? cur.active : (b.active ? 1 : 0);
+    if (cur.role === 'admin' && (u.role !== 'admin' || !active)) {
+      const n = await one(db, "SELECT COUNT(*) AS n FROM users WHERE role = 'admin' AND active = 1 AND id != ?", cur.id);
+      if (!n || n.n === 0) fail(409, '管理者が1人もいなくなるため変更できません');
+    }
+    await run(db, 'UPDATE users SET name = ?, email = ?, role = ?, hire_date = ?, weekly_days = ?, weekly_hours = ?, daily_hours = ?, active = ? WHERE id = ?',
+      u.name, u.email, u.role, u.hire_date, u.weekly_days, u.weekly_hours, u.daily_hours, active, cur.id);
+    // 入社日・所定日数が変わったら自動付与を作り直す（手で削除したものは残す）
+    if (cur.hire_date !== u.hire_date || cur.weekly_days !== u.weekly_days || cur.weekly_hours !== u.weekly_hours) {
+      await run(db, "DELETE FROM grants WHERE user_id = ? AND source = 'auto' AND deleted = 0", cur.id);
+    }
+    if (!active) await run(db, 'UPDATE devices SET revoked = 1 WHERE user_id = ?', cur.id);
+    await audit(db, me.id, cur.id, null, 'user.edit', { ...u, active });
+    return json({ user: userOut(await one(db, 'SELECT * FROM users WHERE id = ?', cur.id), true) });
+  }
+  if ((m = path.match(/^\/api\/admin\/users\/([\w-]+)\/invite$/)) && method === 'POST') {
+    requireAdmin(me);
+    const u = await one(db, 'SELECT * FROM users WHERE id = ? AND active = 1', m[1]);
+    if (!u) fail(404, '社員が見つかりません');
+    const code = inviteCode();
+    const expires = new Date(Date.now() + 7 * 86400e3).toISOString();
+    await run(db, 'INSERT INTO invites (code_hash, user_id, created_by, expires_at) VALUES (?, ?, ?, ?)', await sha256(normCode(code)), u.id, me.id, expires);
+    await audit(db, me.id, u.id, null, 'invite', { expires });
+    return json({ code, expiresAt: expires });
+  }
+  if ((m = path.match(/^\/api\/admin\/users\/([\w-]+)\/devices$/)) && method === 'GET') {
+    requireAdmin(me);
+    const rows = await all(db, 'SELECT name, created_at, last_seen, revoked, substr(token_hash, 1, 12) AS id FROM devices WHERE user_id = ? ORDER BY created_at DESC', m[1]);
+    return json({ devices: rows.map(r => ({ id: r.id, name: r.name, createdAt: r.created_at, lastSeen: r.last_seen, revoked: !!r.revoked })) });
+  }
+  if ((m = path.match(/^\/api\/admin\/users\/([\w-]+)\/revoke$/)) && method === 'POST') {
+    requireAdmin(me);
+    const b = await body();
+    if (b.device) await run(db, 'UPDATE devices SET revoked = 1 WHERE user_id = ? AND substr(token_hash, 1, 12) = ?', m[1], String(b.device));
+    else await run(db, 'UPDATE devices SET revoked = 1 WHERE user_id = ?', m[1]);
+    await audit(db, me.id, m[1], null, 'device.revoke', { device: b.device || 'all' });
+    return json({ ok: true });
+  }
+  if (path === '/api/admin/settings' && method === 'PUT') {
+    requireAdmin(me);
+    const b = await body();
+    const allowed = {
+      companyName: v => String(v || '').slice(0, 80),
+      legalHolidayDow: v => Math.max(0, Math.min(6, Math.round(Number(v) || 0))),
+      stdHoursPerDay: v => { const n = Number(v); if (!(n >= 1 && n <= 12)) fail(400, '1日の標準時間は1〜12時間で入れてください'); return n; },
+      workDows: v => (Array.isArray(v) ? v : []).map(Number).filter(x => x >= 0 && x <= 6),
+      useJpHolidays: v => !!v,
+      holidays: v => (Array.isArray(v) ? v : []).filter(h => DATE.test(h.date || '')).slice(0, 400).map(h => ({ date: h.date, name: String(h.name || '').slice(0, 40) })),
+      specialClause: v => !!v,
+      agreementStartMonth: v => Math.max(1, Math.min(12, Math.round(Number(v) || 4))),
+      fiscalStartMonth: v => Math.max(1, Math.min(12, Math.round(Number(v) || 4))),
+      intervalHours: v => Math.max(0, Math.min(24, Number(v) || 11))
+    };
+    const stmts = [];
+    for (const [k, fn] of Object.entries(allowed)) if (k in b) stmts.push(db.prepare('INSERT OR REPLACE INTO settings (k, v) VALUES (?, ?)').bind(k, JSON.stringify(fn(b[k]))));
+    if (stmts.length) await db.batch(stmts);
+    await audit(db, me.id, null, null, 'settings', b);
+    return json({ settings: await getSettings(db) });
+  }
+  if (path === '/api/admin/audit' && method === 'GET') {
+    requireAdmin(me);
+    const user = q('user');
+    const rows = user
+      ? await all(db, 'SELECT * FROM audit WHERE target_user = ? ORDER BY id DESC LIMIT 300', user)
+      : await all(db, 'SELECT * FROM audit ORDER BY id DESC LIMIT 300');
+    return json({ audit: rows.map(r => ({ id: r.id, actorId: r.actor_id, targetUser: r.target_user, date: r.date, action: r.action, detail: JSON.parse(r.detail || '{}'), at: r.at })) });
+  }
+
+  // ----- 案件（全員が見て編集できる。削除は作成者か管理者） -----
+  if (path === '/api/projects' && method === 'GET') {
+    const rows = await all(db, 'SELECT * FROM projects WHERE deleted = 0 ORDER BY updated_at DESC');
+    return json({ projects: rows.map(projOut), settings: { fiscalStartMonth: settings.fiscalStartMonth } });
+  }
+  if ((m = path.match(/^\/api\/projects\/([\w-]+)$/)) && method === 'PUT') {
+    const b = await body();
+    const data = validProject(b);
+    const cur = await one(db, 'SELECT * FROM projects WHERE id = ?', m[1]);
+    const now = nowIso();
+    if (!cur) {
+      await run(db, 'INSERT INTO projects (id, data, rev, created_by, created_at, updated_by, updated_at) VALUES (?, ?, 1, ?, ?, ?, ?)', m[1], JSON.stringify(data), me.id, now, me.id, now);
+    } else {
+      if (cur.deleted) fail(410, 'この案件は削除されています');
+      if (Number(b.rev) !== cur.rev) return json({ error: 'ほかの人が先に更新しました。最新の内容を読み込み直してください', project: projOut(cur) }, 409);
+      const r = await run(db, 'UPDATE projects SET data = ?, rev = rev + 1, updated_by = ?, updated_at = ? WHERE id = ? AND rev = ?', JSON.stringify(data), me.id, now, cur.id, cur.rev);
+      if (!r.meta || r.meta.changes !== 1) return json({ error: 'ほかの人が先に更新しました', project: projOut(await one(db, 'SELECT * FROM projects WHERE id = ?', cur.id)) }, 409);
+    }
+    return json({ project: projOut(await one(db, 'SELECT * FROM projects WHERE id = ?', m[1])) });
+  }
+  if ((m = path.match(/^\/api\/projects\/([\w-]+)$/)) && method === 'DELETE') {
+    const cur = await one(db, 'SELECT * FROM projects WHERE id = ?', m[1]);
+    if (!cur) fail(404, '案件が見つかりません');
+    if (cur.created_by !== me.id && !admin) fail(403, '削除できるのは作った人か管理者だけです');
+    await run(db, 'UPDATE projects SET deleted = 1, updated_by = ?, updated_at = ? WHERE id = ?', me.id, nowIso(), cur.id);
+    await audit(db, me.id, null, null, 'project.delete', { id: cur.id, name: JSON.parse(cur.data).name });
+    return json({ ok: true });
+  }
+
+  return err(404, 'Not found');
+}
+
+function userFields(b) {
+  const name = String(b.name || '').trim().slice(0, 60);
+  if (!name) fail(400, '名前を入れてください');
+  const num = (v, lo, hi, def) => { if (v === '' || v == null) return def; const n = Number(v); if (!(n >= lo && n <= hi)) fail(400, '数値の範囲が正しくありません'); return n; };
+  return {
+    name,
+    email: String(b.email || '').trim().slice(0, 120),
+    role: b.role === 'admin' ? 'admin' : 'member',
+    hire_date: DATE.test(b.hireDate || '') ? b.hireDate : null,
+    weekly_days: num(b.weeklyDays, 1, 7, 5),
+    weekly_hours: num(b.weeklyHours, 1, 60, 40),
+    daily_hours: num(b.dailyHours, 1, 12, null)
+  };
+}
+
+export default {
+  async fetch(req, env) {
+    try {
+      return await handle(req, env);
+    } catch (e) {
+      if (e instanceof HttpError) return err(e.status, e.message);
+      console.error(e && e.stack || e);
+      return err(500, 'サーバーでエラーが起きました');
+    }
+  }
+};
+
+// テスト用
+export { leaveDays };

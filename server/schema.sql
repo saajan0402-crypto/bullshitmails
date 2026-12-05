@@ -1,0 +1,119 @@
+-- BullShitJobs 会社用サーバー（BullShitTimecards / BullShitProjects）のデータベース（Cloudflare D1）
+-- 何度流しても壊れないように IF NOT EXISTS で作る
+
+CREATE TABLE IF NOT EXISTS users (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  email TEXT NOT NULL DEFAULT '',
+  role TEXT NOT NULL DEFAULT 'member',        -- admin / member
+  hire_date TEXT,                              -- 入社日 YYYY-MM-DD（有給の自動付与に使う）
+  weekly_days REAL NOT NULL DEFAULT 5,         -- 週の所定労働日数（比例付与の判定）
+  weekly_hours REAL NOT NULL DEFAULT 40,       -- 週の所定労働時間
+  daily_hours REAL,                            -- 1日の標準労働時間（空なら会社の設定）
+  active INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL
+);
+
+-- 端末ごとの合言葉（中身は SHA-256 だけ保存）
+CREATE TABLE IF NOT EXISTS devices (
+  token_hash TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  name TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  last_seen TEXT,
+  revoked INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS devices_user ON devices(user_id);
+
+-- 招待コード（1回だけ・7日間有効。中身は SHA-256 だけ保存）
+CREATE TABLE IF NOT EXISTS invites (
+  code_hash TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  created_by TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  used_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS settings (
+  k TEXT PRIMARY KEY,
+  v TEXT NOT NULL
+);
+
+-- 1人1日1行。出勤・退勤・休憩（JSON）。日をまたぐ勤務は出勤した日の行に入れる
+CREATE TABLE IF NOT EXISTS days (
+  user_id TEXT NOT NULL,
+  date TEXT NOT NULL,
+  clock_in TEXT,
+  clock_out TEXT,
+  breaks TEXT NOT NULL DEFAULT '[]',
+  note TEXT NOT NULL DEFAULT '',
+  updated_by TEXT,
+  updated_at TEXT,
+  PRIMARY KEY (user_id, date)
+);
+
+CREATE TABLE IF NOT EXISTS leaves (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  date TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'paid',           -- paid（有給） / special（特別休暇）
+  unit TEXT NOT NULL DEFAULT 'full',           -- full / am / pm / hour
+  hours REAL,
+  request_id TEXT,
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  deleted INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS leaves_user_date ON leaves(user_id, date);
+
+CREATE TABLE IF NOT EXISTS grants (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  grant_date TEXT NOT NULL,
+  days REAL NOT NULL,
+  source TEXT NOT NULL DEFAULT 'manual',       -- auto（法定の自動付与） / manual
+  note TEXT NOT NULL DEFAULT '',
+  deleted INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS grants_auto ON grants(user_id, grant_date) WHERE source = 'auto';
+
+-- 申請（打刻の修正・休暇）
+CREATE TABLE IF NOT EXISTS requests (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  type TEXT NOT NULL,                          -- fix / leave
+  date TEXT NOT NULL,
+  payload TEXT NOT NULL DEFAULT '{}',
+  reason TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'pending',      -- pending / approved / rejected / cancelled
+  decided_by TEXT,
+  decided_at TEXT,
+  comment TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS requests_status ON requests(status, created_at);
+
+-- 変更の記録（誰がいつ何を変えたか）
+CREATE TABLE IF NOT EXISTS audit (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  actor_id TEXT,
+  target_user TEXT,
+  date TEXT,
+  action TEXT NOT NULL,
+  detail TEXT NOT NULL DEFAULT '{}',
+  at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS audit_target ON audit(target_user, at);
+
+-- 案件（中身は JSON。rev で先祖返りを防ぐ）
+CREATE TABLE IF NOT EXISTS projects (
+  id TEXT PRIMARY KEY,
+  data TEXT NOT NULL,
+  rev INTEGER NOT NULL DEFAULT 1,
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  updated_by TEXT,
+  updated_at TEXT NOT NULL,
+  deleted INTEGER NOT NULL DEFAULT 0
+);

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { IconRefresh, IconSearch, IconSettings, IconX, IconSun, IconMoon, IconAuto, IconMail, IconCalendar, IconTodo } from './Icons.jsx';
-import { sinceText } from '../util.js';
+import { IconRefresh, IconSearch, IconSettings, IconX, IconSun, IconMoon, IconAuto, IconMail, IconCalendar, IconTodo, IconClock, IconBriefcase } from './Icons.jsx';
+import { sinceText, modeInfo } from '../util.js';
 
 function overallStatus(accounts, statuses) {
   const list = accounts.map(a => ({ a, s: statuses[a.id] || {} }));
@@ -21,10 +21,10 @@ export default function TopBar({ accounts, statuses, view, unseenTotal, onTab, r
 
   return (
     <header className="topbar">
-      <div className="logo" aria-label={`BullShitJobs — ${mode === 'calendar' ? 'BullShitCalendars' : mode === 'todo' ? 'BullShit Todo&Memo' : 'BullShitMails'}`}>
+      <div className="logo" aria-label={`BullShitJobs — ${modeInfo(mode).title}`}>
         <span className="logo-stack">
           <span className="logo-app">BullShit<b>Jobs</b></span>
-          <span className="logo-word">Bull<span className="hl">Shit</span>{mode === 'calendar' ? 'Calendars' : mode === 'todo' ? 'Todo&Memo' : 'Mails'}</span>
+          <span className="logo-word">Bull<span className="hl">Shit</span>{modeInfo(mode).word}</span>
         </span>
         <span className="sticker">NO BS.</span>
       </div>
@@ -33,6 +33,8 @@ export default function TopBar({ accounts, statuses, view, unseenTotal, onTab, r
         <button role="tab" aria-selected={mode === 'mail'} aria-label="メール" title="メール" className={mode === 'mail' ? 'on' : ''} onClick={() => onMode('mail')}><IconMail size={18} /></button>
         <button role="tab" aria-selected={mode === 'calendar'} aria-label="カレンダー" title="カレンダー" className={mode === 'calendar' ? 'on' : ''} onClick={() => onMode('calendar')}><IconCalendar size={18} /></button>
         <button role="tab" aria-selected={mode === 'todo'} aria-label="Todo＆メモ" title="Todo＆メモ" className={mode === 'todo' ? 'on' : ''} onClick={() => onMode('todo')}><IconTodo size={18} /></button>
+        <button role="tab" aria-selected={mode === 'timecards'} aria-label="勤怠（BullShitTimecards）" title="勤怠" className={mode === 'timecards' ? 'on' : ''} onClick={() => onMode('timecards')}><IconClock size={18} /></button>
+        <button role="tab" aria-selected={mode === 'projects'} aria-label="案件（BullShitProjects）" title="案件" className={mode === 'projects' ? 'on' : ''} onClick={() => onMode('projects')}><IconBriefcase size={18} /></button>
       </div>
 
       {mode === 'mail' && accounts.length > 0 && (

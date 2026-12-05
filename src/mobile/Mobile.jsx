@@ -1,10 +1,10 @@
 // スマホ版の画面（メール一覧・メールを読む・フォルダ・下のナビ・長押しメニュー）
 import React, { memo, useEffect, useRef, useState } from 'react';
 import { useBack } from '../back.js';
-import { formatTime, formatFull, msgKey, folderDisplay, mailboxLabel, SPECIAL_ORDER, buildFolderTree, initial, fmtAddr, fmtSize, sameMsg } from '../util.js';
+import { formatTime, formatFull, msgKey, folderDisplay, mailboxLabel, SPECIAL_ORDER, buildFolderTree, initial, fmtAddr, fmtSize, sameMsg, modeInfo } from '../util.js';
 import {
   IconRefresh, IconSearch, IconSettings, IconReply, IconForward, IconArchive, IconTrash, IconMail, IconPen, IconClip, IconX,
-  IconFilter, IconBox, IconFolderLight, IconInbox, IconStar, IconSend, IconDraft, IconBan, IconSun, IconMoon, IconAuto, IconCalendar, IconPlus, IconTodo
+  IconFilter, IconBox, IconFolderLight, IconInbox, IconStar, IconSend, IconDraft, IconBan, IconSun, IconMoon, IconAuto, IconCalendar, IconPlus, IconTodo, IconClock, IconBriefcase
 } from '../components/Icons.jsx';
 import BulldogLoader, { useDelayed } from '../components/Loader.jsx';
 import { HtmlBody, TextBody, REMOTE } from '../components/Reader.jsx';
@@ -95,9 +95,9 @@ export function PromptDialog({ prompt, onClose }) {
 // ---------- ロゴ ----------
 function Logo({ mode }) {
   return (
-    <div className="m-logo" aria-label={`BullShitJobs — ${mode === 'calendar' ? 'BullShitCalendars' : mode === 'todo' ? 'BullShit Todo&Memo' : 'BullShitMails'}`}>
+    <div className="m-logo" aria-label={`BullShitJobs — ${modeInfo(mode).title}`}>
       <span className="m-logo-app">BullShit<b>Jobs</b></span>
-      <span className="m-logo-word">Bull<span className="hl">Shit</span>{mode === 'calendar' ? 'Calendars' : mode === 'todo' ? 'Todo&Memo' : 'Mails'}</span>
+      <span className="m-logo-word">Bull<span className="hl">Shit</span>{modeInfo(mode).word}</span>
     </div>
   );
 }
@@ -129,10 +129,16 @@ export function BottomNav({ mode, onMode, onSettings, unseen }) {
         <span className="m-nav-pill"><IconMail size={22} />{unseen > 0 && <span className="m-nav-badge">{unseen > 99 ? '99+' : unseen}</span>}</span>メール
       </button>
       <button className={mode === 'calendar' ? 'on' : ''} aria-current={mode === 'calendar' || undefined} onClick={() => onMode('calendar')}>
-        <span className="m-nav-pill"><IconCalendar size={22} /></span>カレンダー
+        <span className="m-nav-pill"><IconCalendar size={22} /></span>予定
       </button>
       <button className={mode === 'todo' ? 'on' : ''} aria-current={mode === 'todo' || undefined} onClick={() => onMode('todo')}>
         <span className="m-nav-pill"><IconTodo size={22} /></span>Todo
+      </button>
+      <button className={mode === 'timecards' ? 'on' : ''} aria-current={mode === 'timecards' || undefined} onClick={() => onMode('timecards')}>
+        <span className="m-nav-pill"><IconClock size={22} /></span>勤怠
+      </button>
+      <button className={mode === 'projects' ? 'on' : ''} aria-current={mode === 'projects' || undefined} onClick={() => onMode('projects')}>
+        <span className="m-nav-pill"><IconBriefcase size={22} /></span>案件
       </button>
       <button onClick={onSettings}><span className="m-nav-pill"><IconSettings size={22} /></span>設定</button>
     </nav>

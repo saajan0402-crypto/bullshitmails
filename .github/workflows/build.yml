@@ -38,7 +38,7 @@ jobs:
           V: ${{ steps.v.outputs.tag }}
         run: |
           if ! gh release view "$V" >/dev/null 2>&1; then
-            gh release create "$V" --target "$GITHUB_SHA" --title "$V" --notes "BullShitJobs $V（BullShitMails + BullShitCalendars）
+            gh release create "$V" --target "$GITHUB_SHA" --title "$V" --notes "BullShitJobs $V（BullShitMails / Calendars / Todo&Memo / Timecards / Projects）
           - Windows：BullShitJobs-Setup-*.exe（インストール後は自動更新）
           - Android：BullShitJobs-*.apk（スマホのブラウザでダウンロードしてインストール）"
           fi

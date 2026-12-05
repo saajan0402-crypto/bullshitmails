@@ -1,0 +1,437 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import BulldogLoader from '../components/Loader.jsx';
+import { biz, yen, man, pct, downloadCsv } from './api.js';
+import { BizGate, BizShell } from './Timecards.jsx';
+import { Dialog, ConfirmDialog } from './BizDialogs.jsx';
+import { Stat } from './ui.jsx';
+import { addYm, jstDate, pad } from './labor.js';
+import './biz.css';
+
+export const STATUS = { lead: '見込み', won: '受注', active: '進行中', done: '完了', lost: '失注' };
+const STATUS_ORDER = { active: 0, won: 1, lead: 2, done: 3, lost: 4 };
+const CONFIRMED = new Set(['won', 'active', 'done']);
+const FILTERS = [['open', '進行中の案件'], ['lead', '見込み'], ['confirmed', '受注・進行中'], ['done', '完了'], ['lost', '失注'], ['all', 'すべて']];
+const match = (f, s) => f === 'all' || (f === 'open' ? ['lead', 'won', 'active'].includes(s) : f === 'confirmed' ? ['won', 'active'].includes(s) : f === s);
+
+export default function ProjectsView(props) {
+  return <BizGate {...props} mode="projects" title="BullShitProjects">{me => <Projects {...props} me={me} />}</BizGate>;
+}
+
+const totals = (months, inMonths) => {
+  let revenue = 0, cost = 0;
+  for (const m of months || []) if (!inMonths || inMonths.has(m.ym)) { revenue += m.revenue || 0; cost += m.cost || 0; }
+  return { revenue, cost, profit: revenue - cost };
+};
+const fyOf = (ym, start) => { const [y, m] = ym.split('-').map(Number); return m >= start ? y : y - 1; };
+const fyMonths = (fy, start) => Array.from({ length: 12 }, (_, i) => addYm(`${fy}-${pad(start)}`, i));
+const span = months => (months && months.length ? (months[0].ym === months[months.length - 1].ym ? fmtYm(months[0].ym) : `${fmtYm(months[0].ym)}〜${fmtYm(months[months.length - 1].ym)}`) : '—');
+const fmtYm = ym => `${ym.slice(2, 4)}/${+ym.slice(5)}`;
+
+function Projects({ me, mobile, theme, onTheme, showToast }) {
+  const [list, setList] = useState(null);
+  const [users, setUsers] = useState([]);
+  const [fyStart, setFyStart] = useState(4);
+  const [err, setErr] = useState('');
+  const [tab, setTabRaw] = useState(() => { try { return localStorage.getItem('bsm.pjTab') || 'list'; } catch (e) { return 'list'; } });
+  const setTab = t => { setTabRaw(t); try { localStorage.setItem('bsm.pjTab', t); } catch (e) { /* noop */ } };
+  const [filter, setFilter] = useState('open');
+  const [q, setQ] = useState('');
+  const [dialog, setDialog] = useState(null);
+  const [fy, setFy] = useState(null);
+
+  const load = useCallback(async () => {
+    try {
+      const [p, u] = await Promise.all([biz('GET', '/api/projects'), biz('GET', '/api/users')]);
+      setList(p.projects); setUsers(u.users); setFyStart(p.settings.fiscalStartMonth || 4); setErr('');
+    } catch (e) { setErr(e.message); }
+  }, []);
+  useEffect(() => {
+    load();
+    const t = setInterval(load, 60000);
+    window.addEventListener('focus', load);
+    return () => { clearInterval(t); window.removeEventListener('focus', load); };
+  }, [load]);
+  const curFy = fy ?? fyOf(jstDate().slice(0, 7), fyStart);
+  const months = useMemo(() => fyMonths(curFy, fyStart), [curFy, fyStart]);
+  const monthSet = useMemo(() => new Set(months), [months]);
+  const userName = id => (users.find(u => u.id === id) || {}).name || '';
+
+  if (!list) {
+    return <BizShell mobile={mobile} mode="projects" theme={theme} onTheme={onTheme}>
+      <div className="bz-center">{err ? <div className="card bz-setup"><h2>読み込めませんでした</h2><p className="sub">{err}</p><div className="dialog-foot"><button className="btn-sticker" onClick={load}>もう一度</button></div></div> : <BulldogLoader label="案件を読み込み中…" />}</div>
+    </BizShell>;
+  }
+
+  const openEdit = p => setDialog(<ProjectDialog project={p} users={users} me={me}
+    onClose={() => setDialog(null)}
+    onSaved={saved => { setList(l => [saved, ...l.filter(x => x.id !== saved.id)]); showToast('案件を保存しました'); }}
+    onDeleted={id => { setList(l => l.filter(x => x.id !== id)); showToast('案件を削除しました'); }} />);
+
+  const ql = q.trim().toLowerCase();
+  const shown = list
+    .filter(p => match(filter, p.status))
+    .filter(p => !ql || [p.name, p.client, p.category, userName(p.ownerId)].some(v => (v || '').toLowerCase().includes(ql)))
+    .sort((a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status] || (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+
+  // 年度の集計
+  const fySum = { conf: totals([]), lead: { revenue: 0, profit: 0 }, count: 0 };
+  for (const p of list) {
+    if (p.status === 'lost') continue;
+    const t = totals(p.months, monthSet);
+    if (CONFIRMED.has(p.status)) { fySum.conf.revenue += t.revenue; fySum.conf.cost += t.cost; fySum.conf.profit += t.profit; }
+    else if (p.status === 'lead') { fySum.lead.revenue += t.revenue * p.probability / 100; fySum.lead.profit += t.profit * p.probability / 100; }
+    if (t.revenue || t.cost) fySum.count++;
+  }
+
+  const fyPicker = (
+    <div className="bz-month">
+      <button className="m-icon-btn sm" aria-label="前の年度" onClick={() => setFy(curFy - 1)}>‹</button>
+      <b>{curFy}年度<small>（{fmtYm(months[0])}〜{fmtYm(months[11])}）</small></b>
+      <button className="m-icon-btn sm" aria-label="次の年度" onClick={() => setFy(curFy + 1)}>›</button>
+    </div>
+  );
+  const tabs = [['list', '案件一覧'], ['monthly', '月別の売上・利益'], ['matrix', '案件×月']];
+  const tabBar = (
+    <div className={mobile ? 'bz-mtabs' : 'td-tabs bz-tabs'} role="tablist" aria-label="案件の画面">
+      {tabs.map(([k, l]) => <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}</button>)}
+    </div>
+  );
+  const newBtn = <button className="btn-sticker" onClick={() => openEdit(null)}>＋ 案件</button>;
+
+  return (
+    <BizShell mobile={mobile} mode="projects" theme={theme} onTheme={onTheme}>
+      {mobile ? tabBar : <div className="td-bar bz-bar">{tabBar}<div className="spacer" />{newBtn}</div>}
+      {err && <div className="bz-warn bz-inline">{err}<button className="linkish" onClick={load}>再読み込み</button></div>}
+      <div className={mobile ? 'bz-m-main' : 'bz-main'}>
+        <div className="bz-col">
+          <div className="bz-stats wide card bz-panel">
+            <Stat k={`${curFy}年度 確定売上`} v={yen(fySum.conf.revenue)} />
+            <Stat k="確定粗利" v={`${yen(fySum.conf.profit)}（${pct(fySum.conf.profit, fySum.conf.revenue)}）`} />
+            <Stat k="見込み売上（確度で加重）" v={yen(fySum.lead.revenue)} />
+            <Stat k="着地見込み（確定＋加重）" v={yen(fySum.conf.revenue + fySum.lead.revenue)} tone="plus" />
+          </div>
+          {tab === 'list' && (
+            <>
+              <div className="bz-toolbar">
+                <div className="chips bz-filter">{FILTERS.map(([k, l]) => <button key={k} className={'chip' + (filter === k ? ' on' : '')} onClick={() => setFilter(k)}>{l}<small>{list.filter(p => match(k, p.status)).length}</small></button>)}</div>
+                <div className="spacer" />
+                <input className="bz-search" type="search" placeholder="案件名・取引先・担当で検索" value={q} onChange={e => setQ(e.target.value)} aria-label="案件を検索" />
+              </div>
+              <ProjectList list={shown} mobile={mobile} userName={userName} onOpen={openEdit} />
+            </>
+          )}
+          {tab === 'monthly' && <Monthly list={list} months={months} fyPicker={fyPicker} mobile={mobile} />}
+          {tab === 'matrix' && <Matrix list={list} months={months} fyPicker={fyPicker} onOpen={openEdit} userName={userName} />}
+        </div>
+      </div>
+      {mobile && <button className="m-fab" onClick={() => openEdit(null)}>＋ 案件</button>}
+      {dialog}
+    </BizShell>
+  );
+}
+
+function StatusChip({ s, prob }) {
+  return <span className={'bz-pst s-' + s}>{STATUS[s]}{s === 'lead' && <small>{prob}%</small>}</span>;
+}
+
+function ProjectList({ list, mobile, userName, onOpen }) {
+  if (list.length === 0) return <div className="card bz-empty">案件がありません。「＋ 案件」から登録できます。</div>;
+  const sum = list.reduce((a, p) => { const t = totals(p.months); a.revenue += t.revenue; a.cost += t.cost; return a; }, { revenue: 0, cost: 0 });
+  if (mobile) {
+    return (
+      <div className="bz-col">
+        {list.map(p => { const t = totals(p.months); return (
+          <button key={p.id} className="card bz-panel bz-pcard" onClick={() => onOpen(p)}>
+            <div className="bz-panel-head"><h3>{p.name}</h3><StatusChip s={p.status} prob={p.probability} /></div>
+            <div className="bz-muted">{[p.client, userName(p.ownerId), span(p.months)].filter(Boolean).join(' ・ ')}</div>
+            <div className="bz-stats"><Stat k="売上" v={man(t.revenue)} /><Stat k="粗利" v={man(t.profit)} tone={t.profit < 0 ? 'minus' : ''} /><Stat k="粗利率" v={pct(t.profit, t.revenue)} /></div>
+          </button>
+        ); })}
+      </div>
+    );
+  }
+  return (
+    <div className="card bz-table-wrap">
+      <table className="bz-table">
+        <thead><tr><th>案件</th><th>担当</th><th>状態</th><th>期間</th><th className="num">売上</th><th className="num">原価</th><th className="num">粗利</th><th className="num">粗利率</th></tr></thead>
+        <tbody>
+          {list.map(p => { const t = totals(p.months); return (
+            <tr key={p.id} className={'click' + (p.status === 'lost' ? ' off' : '')} onClick={() => onOpen(p)}>
+              <td><b>{p.name}</b>{(p.client || p.category) && <small className="bz-sub">{[p.client, p.category].filter(Boolean).join(' ・ ')}</small>}</td>
+              <td>{userName(p.ownerId)}</td>
+              <td><StatusChip s={p.status} prob={p.probability} /></td>
+              <td>{span(p.months)}</td>
+              <td className="num">{yen(t.revenue)}</td><td className="num">{yen(t.cost)}</td>
+              <td className={'num' + (t.profit < 0 ? ' minus' : '')}>{yen(t.profit)}</td><td className="num">{pct(t.profit, t.revenue)}</td>
+            </tr>
+          ); })}
+        </tbody>
+        <tfoot><tr><td colSpan={4}>合計（{list.length}件・表示中の案件）</td><td className="num">{yen(sum.revenue)}</td><td className="num">{yen(sum.cost)}</td><td className="num">{yen(sum.revenue - sum.cost)}</td><td className="num">{pct(sum.revenue - sum.cost, sum.revenue)}</td></tr></tfoot>
+      </table>
+    </div>
+  );
+}
+
+function monthlyRows(list, months) {
+  return months.map(ym => {
+    const r = { ym, confRev: 0, confCost: 0, leadRev: 0, leadCost: 0, wRev: 0, wProfit: 0 };
+    for (const p of list) {
+      if (p.status === 'lost') continue;
+      const m = (p.months || []).find(x => x.ym === ym);
+      if (!m) continue;
+      if (CONFIRMED.has(p.status)) { r.confRev += m.revenue; r.confCost += m.cost; }
+      else { r.leadRev += m.revenue; r.leadCost += m.cost; r.wRev += m.revenue * p.probability / 100; r.wProfit += (m.revenue - m.cost) * p.probability / 100; }
+    }
+    r.confProfit = r.confRev - r.confCost;
+    return r;
+  });
+}
+
+function Monthly({ list, months, fyPicker, mobile }) {
+  const rows = monthlyRows(list, months);
+  const tot = rows.reduce((a, r) => { for (const k of Object.keys(r)) if (k !== 'ym') a[k] = (a[k] || 0) + r[k]; return a; }, {});
+  const csv = () => downloadCsv(`月別売上_${months[0]}_${months[11]}.csv`, [
+    ['月', '確定売上', '確定原価', '確定粗利', '粗利率', '見込み売上（そのまま）', '見込み売上（確度で加重）', '見込み粗利（加重）', '着地見込み売上'],
+    ...rows.map(r => [r.ym, r.confRev, r.confCost, r.confProfit, pct(r.confProfit, r.confRev), r.leadRev, Math.round(r.wRev), Math.round(r.wProfit), Math.round(r.confRev + r.wRev)]),
+    ['合計', tot.confRev, tot.confCost, tot.confProfit, pct(tot.confProfit, tot.confRev), tot.leadRev, Math.round(tot.wRev), Math.round(tot.wProfit), Math.round(tot.confRev + tot.wRev)]
+  ]);
+  return (
+    <>
+      <div className="bz-toolbar">{fyPicker}<div className="spacer" /><button className="btn" onClick={csv}>CSVで保存</button></div>
+      <section className="card bz-panel"><Chart rows={rows} /></section>
+      {mobile ? (
+        <div className="m-card bz-mlist">
+          {rows.map(r => (
+            <div key={r.ym} className="bz-mrow static">
+              <span className="bz-mrow-d">{+r.ym.slice(5)}月</span>
+              <span className="bz-mrow-t">確定 {man(r.confRev)}（粗利 {man(r.confProfit)}）{r.wRev > 0 && <small> ＋見込み {man(r.wRev)}</small>}</span>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className="card bz-table-wrap">
+          <table className="bz-table">
+            <thead><tr><th>月</th><th className="num">確定売上</th><th className="num">確定原価</th><th className="num">確定粗利</th><th className="num">粗利率</th><th className="num">見込み売上</th><th className="num">見込み（加重）</th><th className="num">着地見込み</th></tr></thead>
+            <tbody>
+              {rows.map(r => (
+                <tr key={r.ym}>
+                  <td>{r.ym.slice(0, 4)}年{+r.ym.slice(5)}月</td>
+                  <td className="num">{yen(r.confRev)}</td><td className="num">{yen(r.confCost)}</td>
+                  <td className={'num' + (r.confProfit < 0 ? ' minus' : '')}><b>{yen(r.confProfit)}</b></td><td className="num">{pct(r.confProfit, r.confRev)}</td>
+                  <td className="num bz-dim">{yen(r.leadRev)}</td><td className="num">{yen(r.wRev)}</td><td className="num"><b>{yen(r.confRev + r.wRev)}</b></td>
+                </tr>
+              ))}
+            </tbody>
+            <tfoot><tr><td>年度合計</td><td className="num">{yen(tot.confRev)}</td><td className="num">{yen(tot.confCost)}</td><td className="num">{yen(tot.confProfit)}</td><td className="num">{pct(tot.confProfit, tot.confRev)}</td><td className="num">{yen(tot.leadRev)}</td><td className="num">{yen(tot.wRev)}</td><td className="num">{yen(tot.confRev + tot.wRev)}</td></tr></tfoot>
+          </table>
+        </div>
+      )}
+      <div className="bz-muted">確定 ＝ 受注・進行中・完了の案件。見込みは「売上 × 確度」で加重して足しています。失注は数えません。</div>
+    </>
+  );
+}
+
+function Chart({ rows }) {
+  const W = 760, H = 240, P = { l: 56, r: 12, t: 14, b: 28 };
+  const max = Math.max(1, ...rows.map(r => r.confRev + r.wRev), ...rows.map(r => Math.abs(r.confProfit)));
+  const step = 10 ** Math.floor(Math.log10(max)); const top = Math.ceil(max / step) * step;
+  const minP = Math.min(0, ...rows.map(r => r.confProfit));
+  const bottom = minP < 0 ? -Math.ceil(-minP / step) * step : 0;
+  const y = v => P.t + (H - P.t - P.b) * (1 - (v - bottom) / (top - bottom));
+  const bw = (W - P.l - P.r) / rows.length;
+  const ticks = [bottom, ...[0.25, 0.5, 0.75, 1].map(f => bottom + (top - bottom) * f)];
+  const pts = rows.map((r, i) => [P.l + bw * i + bw / 2, y(r.confProfit)]);
+  return (
+    <figure className="bz-chart">
+      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="月別の確定売上・見込み売上・確定粗利">
+        {ticks.map((v, i) => <g key={i}><line x1={P.l} x2={W - P.r} y1={y(v)} y2={y(v)} className="bz-grid" /><text x={P.l - 6} y={y(v) + 4} textAnchor="end" className="bz-axis">{man(v)}</text></g>)}
+        {rows.map((r, i) => {
+          const x = P.l + bw * i + bw * 0.18, w = bw * 0.64;
+          return (
+            <g key={r.ym}>
+              <rect x={x} y={y(r.confRev)} width={w} height={Math.max(0, y(bottom > 0 ? bottom : 0) - y(r.confRev))} className="bz-bar-conf" rx="3"><title>{`${+r.ym.slice(5)}月 確定 ${yen(r.confRev)}`}</title></rect>
+              {r.wRev > 0 && <rect x={x} y={y(r.confRev + r.wRev)} width={w} height={Math.max(0, y(r.confRev) - y(r.confRev + r.wRev))} className="bz-bar-lead" rx="3"><title>{`${+r.ym.slice(5)}月 見込み（加重） ${yen(r.wRev)}`}</title></rect>}
+              <text x={P.l + bw * i + bw / 2} y={H - 8} textAnchor="middle" className="bz-axis">{+r.ym.slice(5)}月</text>
+            </g>
+          );
+        })}
+        <polyline points={pts.map(p => p.join(',')).join(' ')} className="bz-line" />
+        {pts.map((p, i) => <circle key={i} cx={p[0]} cy={p[1]} r="4" className="bz-dot"><title>{`${+rows[i].ym.slice(5)}月 確定粗利 ${yen(rows[i].confProfit)}`}</title></circle>)}
+      </svg>
+      <figcaption className="bz-legend"><span><i className="sw conf" />確定売上</span><span><i className="sw lead" />見込み売上（確度で加重）</span><span><i className="sw line" />確定粗利</span></figcaption>
+    </figure>
+  );
+}
+
+function Matrix({ list, months, fyPicker, onOpen, userName }) {
+  const set = new Set(months);
+  const rows = list.filter(p => p.status !== 'lost' && (p.months || []).some(m => set.has(m.ym)))
+    .sort((a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status] || a.name.localeCompare(b.name, 'ja'));
+  const csv = () => downloadCsv(`案件別月別売上_${months[0]}_${months[11]}.csv`, [
+    ['案件', '取引先', '担当', '状態', '確度', ...months, '合計売上', '合計粗利'],
+    ...rows.map(p => { const by = Object.fromEntries((p.months || []).map(m => [m.ym, m])); const t = totals(p.months, set); return [p.name, p.client, userName(p.ownerId), STATUS[p.status], p.status === 'lead' ? p.probability : '', ...months.map(ym => (by[ym] ? by[ym].revenue : '')), t.revenue, t.profit]; })
+  ]);
+  return (
+    <>
+      <div className="bz-toolbar">{fyPicker}<div className="spacer" /><button className="btn" onClick={csv}>CSVで保存</button></div>
+      {rows.length === 0 ? <div className="card bz-empty">この年度に売上・原価が入っている案件はありません</div> : (
+        <div className="card bz-table-wrap">
+          <table className="bz-table bz-matrix">
+            <thead><tr><th>案件</th>{months.map(m => <th key={m} className="num">{+m.slice(5)}月</th>)}<th className="num">合計</th></tr></thead>
+            <tbody>
+              {rows.map(p => {
+                const by = Object.fromEntries((p.months || []).map(m => [m.ym, m]));
+                const t = totals(p.months, set);
+                return (
+                  <tr key={p.id} className="click" onClick={() => onOpen(p)}>
+                    <td><b>{p.name}</b><StatusChip s={p.status} prob={p.probability} /></td>
+                    {months.map(ym => <td key={ym} className="num">{by[ym] ? <>{man(by[ym].revenue)}<small className={'bz-sub' + (by[ym].revenue - by[ym].cost < 0 ? ' minus' : '')}>{man(by[ym].revenue - by[ym].cost)}</small></> : ''}</td>)}
+                    <td className="num"><b>{man(t.revenue)}</b><small className="bz-sub">{man(t.profit)}</small></td>
+                  </tr>
+                );
+              })}
+            </tbody>
+            <tfoot>
+              {[['確定', p => CONFIRMED.has(p.status)], ['見込み', p => p.status === 'lead']].map(([label, fn]) => {
+                const ps = rows.filter(fn);
+                const cell = ym => ps.reduce((a, p) => { const m = (p.months || []).find(x => x.ym === ym); return m ? { r: a.r + m.revenue, c: a.c + m.cost } : a; }, { r: 0, c: 0 });
+                const all = months.reduce((a, ym) => { const c = cell(ym); return { r: a.r + c.r, c: a.c + c.c }; }, { r: 0, c: 0 });
+                return (
+                  <tr key={label}><td>{label}の合計</td>
+                    {months.map(ym => { const c = cell(ym); return <td key={ym} className="num">{c.r || c.c ? <>{man(c.r)}<small className="bz-sub">{man(c.r - c.c)}</small></> : ''}</td>; })}
+                    <td className="num">{man(all.r)}<small className="bz-sub">{man(all.r - all.c)}</small></td></tr>
+                );
+              })}
+            </tfoot>
+          </table>
+        </div>
+      )}
+      <div className="bz-muted">上段が売上、下段が粗利（万円）。見込みの案件は確度をかけずにそのままの金額です。</div>
+    </>
+  );
+}
+
+// ---------- 案件の編集 ----------
+const parseAmt = v => { const n = Number(String(v).replace(/[^\d-]/g, '')); return Number.isFinite(n) ? n : 0; };
+const fmtAmt = n => (n ? Math.round(n).toLocaleString('ja-JP') : '');
+
+function ProjectDialog({ project, users, me, onClose, onSaved, onDeleted }) {
+  const isNew = !project;
+  const [f, setF] = useState(() => ({
+    id: project ? project.id : (crypto.randomUUID ? crypto.randomUUID() : String(Date.now())),
+    name: '', client: '', ownerId: me.user.id, category: '', status: 'lead', probability: 50, note: '', months: [], rev: 0,
+    ...(project || {}),
+    monthsText: (project ? project.months : []).map(m => ({ ...m, revenue: fmtAmt(m.revenue), cost: fmtAmt(m.cost) }))
+  }));
+  const [bulk, setBulk] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const [conflict, setConflict] = useState(null);
+  const [confirmDel, setConfirmDel] = useState(false);
+  const set = (k, v) => setF(x => ({ ...x, [k]: v }));
+  const setMonth = (i, k, v) => setF(x => ({ ...x, monthsText: x.monthsText.map((m, j) => (j === i ? { ...m, [k]: v } : m)) }));
+  const nums = f.monthsText.map(m => ({ ym: m.ym, revenue: parseAmt(m.revenue), cost: parseAmt(m.cost) }));
+  const t = nums.reduce((a, m) => ({ revenue: a.revenue + m.revenue, cost: a.cost + m.cost }), { revenue: 0, cost: 0 });
+  const addMonth = () => {
+    const last = f.monthsText.map(m => m.ym).sort().pop();
+    set('monthsText', [...f.monthsText, { ym: last ? addYm(last, 1) : jstDate().slice(0, 7), revenue: '', cost: '' }]);
+  };
+  const applyBulk = () => {
+    if (!bulk.from || !bulk.to || bulk.to < bulk.from) return;
+    const add = [];
+    for (let ym = bulk.from; ym <= bulk.to; ym = addYm(ym, 1)) add.push({ ym, revenue: fmtAmt(parseAmt(bulk.revenue)), cost: fmtAmt(parseAmt(bulk.cost)) });
+    const keep = f.monthsText.filter(m => !add.some(a => a.ym === m.ym));
+    set('monthsText', [...keep, ...add].sort((a, b) => a.ym.localeCompare(b.ym)));
+    setBulk(null);
+  };
+  const save = async () => {
+    setErr(''); setConflict(null);
+    if (!f.name.trim()) { setErr('案件名を入れてください'); return; }
+    const dup = nums.map(m => m.ym).filter((ym, i, a) => a.indexOf(ym) !== i);
+    if (dup.length) { setErr(`同じ月が2つあります（${dup[0]}）`); return; }
+    setBusy(true);
+    const body = { name: f.name, client: f.client, ownerId: f.ownerId || null, category: f.category, status: f.status, probability: Number(f.probability), note: f.note, months: nums.filter(m => m.ym), rev: f.rev };
+    try {
+      const r = await biz('PUT', `/api/projects/${f.id}`, body);
+      onSaved(r.project); onClose();
+    } catch (e) {
+      if (e.status === 409 && e.data && e.data.project) setConflict(e.data.project);
+      setErr(e.message); setBusy(false);
+    }
+  };
+  const reloadLatest = () => {
+    const p = conflict;
+    setF(x => ({ ...x, ...p, monthsText: p.months.map(m => ({ ...m, revenue: fmtAmt(m.revenue), cost: fmtAmt(m.cost) })) }));
+    setConflict(null); setErr('最新の内容を読み込みました。もう一度直して保存してください');
+  };
+  const canDelete = !isNew && (project.createdBy === me.user.id || me.isAdmin);
+  const updatedBy = !isNew && (users.find(u => u.id === project.updatedBy) || {}).name;
+
+  if (confirmDel) {
+    return <ConfirmDialog title={`「${project.name}」を削除しますか？`} body="削除した案件は一覧と集計から消えます。" okLabel="削除する" danger
+      onClose={() => setConfirmDel(false)} onOk={async () => { await biz('DELETE', `/api/projects/${project.id}`); onDeleted(project.id); onClose(); }} />;
+  }
+  return (
+    <Dialog title={isNew ? '案件を登録' : f.name || '案件'} sticker="案件" wide onClose={onClose}
+      sub={!isNew && project.updatedAt ? `最終更新：${updatedBy || '—'}（${new Date(project.updatedAt).toLocaleString('ja-JP')}）` : '月ごとの売上と原価を入れると、粗利と月別の集計が自動で出ます。'}
+      foot={<>
+        {err && <span className="err">{err}{conflict && <button className="linkish" onClick={reloadLatest}>最新を読み込む</button>}</span>}
+        {canDelete && <button className="btn danger" onClick={() => setConfirmDel(true)}>削除</button>}
+        <button className="btn-ghost" onClick={onClose}>やめる</button>
+        <button className="btn-sticker" disabled={busy} onClick={save}>{busy ? '保存しています…' : '保存'}</button>
+      </>}>
+      <div className="grid2">
+        <div className="field"><label htmlFor="pj-name">案件名</label><input id="pj-name" value={f.name} onChange={e => set('name', e.target.value)} placeholder="例：A社 コーポレートサイト制作" /></div>
+        <div className="field"><label htmlFor="pj-client">取引先</label><input id="pj-client" value={f.client} onChange={e => set('client', e.target.value)} placeholder="例：株式会社A" /></div>
+        <div className="field"><label htmlFor="pj-owner">担当</label>
+          <select id="pj-owner" value={f.ownerId || ''} onChange={e => set('ownerId', e.target.value)}><option value="">（なし）</option>{users.filter(u => u.active || u.id === f.ownerId).map(u => <option key={u.id} value={u.id}>{u.name}</option>)}</select></div>
+        <div className="field"><label htmlFor="pj-cat">区分（任意）</label><input id="pj-cat" value={f.category} onChange={e => set('category', e.target.value)} placeholder="例：制作／保守／コンサル" /></div>
+      </div>
+      <div className="field"><label>状態</label>
+        <div className="chips">{Object.entries(STATUS).map(([k, l]) => <button key={k} className={'chip' + (f.status === k ? ' on' : '')} onClick={() => set('status', k)}>{l}</button>)}</div>
+      </div>
+      {f.status === 'lead' && (
+        <div className="field"><label htmlFor="pj-prob">確度（受注できそうな見込み）</label>
+          <div className="bz-inline-form">
+            <input id="pj-prob" type="range" min="0" max="100" step="10" value={f.probability} onChange={e => set('probability', Number(e.target.value))} />
+            <b className="bz-prob">{f.probability}%</b>
+          </div>
+          <span className="hint">月別の集計では「売上 × 確度」で見込みを足します。</span></div>
+      )}
+      <div className="section">
+        <div className="section-label">月別の売上・原価
+          <span><button className="linkish" onClick={() => setBulk({ from: jstDate().slice(0, 7), to: addYm(jstDate().slice(0, 7), 2), revenue: '', cost: '' })}>期間でまとめて入れる</button>　<button className="linkish" onClick={addMonth}>＋ 1か月足す</button></span>
+        </div>
+        {bulk && (
+          <div className="bz-bulk">
+            <input type="month" aria-label="開始月" value={bulk.from} onChange={e => setBulk(b => ({ ...b, from: e.target.value }))} /><span>〜</span>
+            <input type="month" aria-label="終了月" value={bulk.to} onChange={e => setBulk(b => ({ ...b, to: e.target.value }))} />
+            <input inputMode="numeric" aria-label="毎月の売上" placeholder="毎月の売上" value={bulk.revenue} onChange={e => setBulk(b => ({ ...b, revenue: e.target.value }))} />
+            <input inputMode="numeric" aria-label="毎月の原価" placeholder="毎月の原価" value={bulk.cost} onChange={e => setBulk(b => ({ ...b, cost: e.target.value }))} />
+            <button className="btn" onClick={applyBulk}>入れる</button><button className="linkish" onClick={() => setBulk(null)}>やめる</button>
+          </div>
+        )}
+        {f.monthsText.length === 0 && <div className="bz-muted">まだ月の行がありません。「＋ 1か月足す」から入れてください。</div>}
+        {f.monthsText.length > 0 && (
+          <div className="bz-months">
+            <div className="bz-months-head"><span>月</span><span>売上（円）</span><span>原価（円）</span><span>粗利</span><span /></div>
+            {f.monthsText.map((m, i) => {
+              const p = parseAmt(m.revenue) - parseAmt(m.cost);
+              return (
+                <div className="bz-months-row" key={i}>
+                  <input type="month" aria-label="月" value={m.ym} onChange={e => setMonth(i, 'ym', e.target.value)} />
+                  <input inputMode="numeric" aria-label="売上" value={m.revenue} onChange={e => setMonth(i, 'revenue', e.target.value)} onBlur={e => setMonth(i, 'revenue', fmtAmt(parseAmt(e.target.value)))} placeholder="0" />
+                  <input inputMode="numeric" aria-label="原価" value={m.cost} onChange={e => setMonth(i, 'cost', e.target.value)} onBlur={e => setMonth(i, 'cost', fmtAmt(parseAmt(e.target.value)))} placeholder="0" />
+                  <span className={'num' + (p < 0 ? ' minus' : '')}>{yen(p)}</span>
+                  <button className="m-icon-btn sm" aria-label="この月を消す" onClick={() => set('monthsText', f.monthsText.filter((_, j) => j !== i))}>×</button>
+                </div>
+              );
+            })}
+            <div className="bz-months-row total"><span>合計</span><span className="num">{yen(t.revenue)}</span><span className="num">{yen(t.cost)}</span><span className={'num' + (t.revenue - t.cost < 0 ? ' minus' : '')}><b>{yen(t.revenue - t.cost)}</b><small> {pct(t.revenue - t.cost, t.revenue)}</small></span><span /></div>
+          </div>
+        )}
+      </div>
+      <div className="field"><label htmlFor="pj-note">メモ</label><textarea id="pj-note" rows={3} value={f.note} onChange={e => set('note', e.target.value)} placeholder="契約条件・次のアクションなど" /></div>
+    </Dialog>
+  );
+}

@@ -121,6 +121,10 @@ function call(ch, ...args) {
 
   const mbs = await call('mail:mailboxes', 'acc1');
   ok(mbs.some(m => m.path === 'INBOX'), 'フォルダ一覧も取れる');
+  const bs = await call('biz:status');
+  ok(bs && bs.connected === false, 'スマホ版でも会社サーバーの接続状態を返す（未接続）');
+  let bizErr = null; try { await call('biz:request', 'GET', '/api/me', null); } catch (e) { bizErr = e.message; }
+  ok(bizErr && bizErr.includes('接続していません'), '未接続で会社サーバーを呼ぶと分かりやすいエラー');
   let unk = null; try { await call('nope'); } catch (e) { unk = e.message; }
   ok(unk && unk.includes('未対応'), '知らない操作はエラーで返す');
 

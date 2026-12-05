@@ -1,0 +1,13 @@
+# BullShitJobs 会社用サーバー（BullShitTimecards / BullShitProjects）
+name = "bullshitjobs-biz"
+main = "src/index.js"
+compatibility_date = "2025-06-01"
+workers_dev = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "bullshitjobs-biz"
+database_id = "fa94bcbe-1549-4de6-940d-6407a828fd47"
+
+[observability]
+enabled = true

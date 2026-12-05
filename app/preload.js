@@ -45,12 +45,21 @@ contextBridge.exposeInMainWorld('bsm', {
   reorderRules: ids => call('rule:reorder', ids),
   setSettings: patch => call('settings:set', patch),
   copy: text => call('clipboard:write', text),
+  saveText: (name, text) => call('file:saveText', name, text),
   openExternal: url => call('shell:open', url),
   todo: {
     request: (method, path, body) => call('todo:request', method, path, body),
     upload: (base64, type) => call('todo:upload', base64, type),
     connect: url => call('todo:connect', url),
     disconnect: () => call('todo:disconnect')
+  },
+  biz: {
+    status: () => call('biz:status'),
+    check: url => call('biz:check', url),
+    request: (method, path, body) => call('biz:request', method, path, body),
+    setup: (url, info) => call('biz:setup', url, info),
+    join: (url, code) => call('biz:join', url, code),
+    disconnect: () => call('biz:disconnect')
   },
   gcal: {
     status: () => call('gcal:status'),

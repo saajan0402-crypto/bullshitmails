@@ -161,6 +161,7 @@ export async function installAndroidBridge() {
       const att = await call('attachment:get', a, mb, uid, index);
       return shareFile(att.filename, att.base64);
     },
+    saveText: (name, text) => shareFile(name, btoa(unescape(encodeURIComponent(text)))),
     exportConfig: async () => {
       const data = await call('config:export');
       const stamp = new Date().toISOString().slice(0, 10);
@@ -187,6 +188,14 @@ export async function installAndroidBridge() {
       upload: (base64, type) => call('todo:upload', base64, type),
       connect: url => call('todo:connect', url),
       disconnect: () => call('todo:disconnect')
+    },
+    biz: {
+      status: () => call('biz:status'),
+      check: url => call('biz:check', url),
+      request: (method, path, body) => call('biz:request', method, path, body),
+      setup: (url, info) => call('biz:setup', url, info),
+      join: (url, code) => call('biz:join', url, code),
+      disconnect: () => call('biz:disconnect')
     },
     gcal: {
       status: () => call('gcal:status'),

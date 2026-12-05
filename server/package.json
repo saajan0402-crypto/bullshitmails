@@ -1,0 +1,14 @@
+{
+  "name": "bullshitjobs-biz-server",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev --local --port 4577",
+    "deploy": "wrangler deploy",
+    "schema:local": "wrangler d1 execute bullshitjobs-biz --local --file=schema.sql",
+    "schema:remote": "wrangler d1 execute bullshitjobs-biz --remote --file=schema.sql"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}

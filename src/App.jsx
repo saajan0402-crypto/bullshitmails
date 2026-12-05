@@ -14,8 +14,10 @@ import FolderDialog from './components/FolderDialog.jsx';
 import CalendarView from './components/CalendarView.jsx';
 import TodoView from './todo/TodoView.jsx';
 import './todo/todo.css';
+import TimecardsView from './biz/Timecards.jsx';
+import ProjectsView from './biz/Projects.jsx';
 import { IconMail, IconTrash, IconArchive, IconFolderLight, IconFilter, IconPen, IconInbox, IconBox } from './components/Icons.jsx';
-import { msgKey, stripRe, fmtAddr, formatFull, folderDisplay, mailboxLabel, buildFolderTree, SPECIAL_ORDER } from './util.js';
+import { modeInfo, msgKey, stripRe, fmtAddr, formatFull, folderDisplay, mailboxLabel, buildFolderTree, SPECIAL_ORDER } from './util.js';
 import { MOBILE } from './platform.js';
 import { useBack } from './back.js';
 import { MailHome, MobileReader, FolderDrawer, BottomNav, Sheet, PromptDialog, MobileWelcome } from './mobile/Mobile.jsx';
@@ -77,14 +79,14 @@ export default function App() {
     mq.addEventListener('change', f);
     return () => mq.removeEventListener('change', f);
   }, []);
-  const themeKey = mode === 'calendar' ? 'themeCalendar' : mode === 'todo' ? 'themeTodo' : 'themeMail';
+  const themeKey = modeInfo(mode).theme;
   const [todoScope, setTodoScopeRaw] = useState(() => { try { return localStorage.getItem('bsm.todoScope') || 'private'; } catch (e) { return 'private'; } });
   const [todoTab, setTodoTab] = useState('dashboard');
   const setTodoScope = v => { setTodoScopeRaw(v); try { localStorage.setItem('bsm.todoScope', v); } catch (e) { /* noop */ } };
   const theme = settings[themeKey] || settings.theme || 'system';
   const effectiveTheme = theme === 'system' ? (sysDark ? 'dark' : 'light') : theme;
   useEffect(() => { document.documentElement.dataset.theme = effectiveTheme; }, [effectiveTheme]);
-  useEffect(() => { document.title = 'BullShitJobs — ' + (mode === 'calendar' ? 'BullShitCalendars' : mode === 'todo' ? 'BullShit Todo&Memo' : 'BullShitMails'); }, [mode]);
+  useEffect(() => { document.title = 'BullShitJobs — ' + modeInfo(mode).title; }, [mode]);
   const winW = useWindowWidth();
   useEffect(() => { try { localStorage.setItem('bsm.widths', JSON.stringify(widths)); } catch (e) { /* noop */ } }, [widths]);
 
@@ -107,7 +109,8 @@ export default function App() {
       setRules(d.rules);
       setSettings(d.settings);
       setStatuses(Object.fromEntries(d.statuses.map(s => [s.accountId, s])));
-      if (d.accounts.length === 0) setAccountDialog({});
+      // メールを使わない人（勤怠・案件だけの社員など）もいるので、メール画面のときだけ自動で開く
+      if (d.accounts.length === 0 && mode === 'mail') setAccountDialog({});
     });
     api.updateState().then(setUpdate).catch(() => {});
     api.gcal.status().then(setGcalStatus).catch(() => {});
@@ -349,7 +352,7 @@ export default function App() {
   }, []);
 
   // スマホの「戻る」：カレンダーならメールへ。それ以外はアプリを閉じる（裏で受信は続ける）
-  useBack(() => { if (mode === 'calendar' || mode === 'todo') { setMode('mail'); return true; } return false; }, MOBILE);
+  useBack(() => { if (mode !== 'mail') { setMode('mail'); return true; } return false; }, MOBILE);
 
   // ---------- キーボード ----------
   useEffect(() => {
@@ -562,6 +565,10 @@ export default function App() {
         ) : mode === 'todo' ? (
           <TodoView mobile theme={theme} onTheme={onTheme} settings={settings} onSettings={setSettings} showToast={showToast}
             scope={todoScope} setScope={setTodoScope} tab={todoTab} setTab={setTodoTab} />
+        ) : mode === 'timecards' ? (
+          <TimecardsView mobile theme={theme} onTheme={onTheme} showToast={showToast} />
+        ) : mode === 'projects' ? (
+          <ProjectsView mobile theme={theme} onTheme={onTheme} showToast={showToast} />
         ) : accounts.length === 0 ? (
           <MobileWelcome onAdd={() => setAccountDialog({})} onImport={openImport} />
         ) : selected ? (
@@ -632,6 +639,10 @@ export default function App() {
       ) : mode === 'todo' ? (
         <TodoView settings={settings} onSettings={setSettings} showToast={showToast}
           scope={todoScope} setScope={setTodoScope} tab={todoTab} setTab={setTodoTab} />
+      ) : mode === 'timecards' ? (
+        <TimecardsView showToast={showToast} />
+      ) : mode === 'projects' ? (
+        <ProjectsView showToast={showToast} />
       ) : accounts.length === 0 ? (
         <div className="welcome">
           <div className="big">Bull<span className="hl">Shit</span>Mails</div>

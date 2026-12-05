@@ -5,6 +5,7 @@ const { Store } = require('./core/store');
 const { MailManager } = require('./core/manager');
 const { GoogleCalendar } = require('./core/google');
 const { TodoClient } = require('./core/todo');
+const { BizClient } = require('./core/biz');
 const { latestRelease } = require('./core/update');
 
 const EXPORT_KIND = 'bullshitjobs-settings';
@@ -21,6 +22,7 @@ function createService(env) {
   const manager = new MailManager(store);
   const gcal = new GoogleCalendar(store, url => env.openExternal(url));
   const todo = new TodoClient(store);
+  const biz = new BizClient(store, env.platform === 'android' ? 'スマホ（Android）' : 'PC');
   const emit = (ch, data) => { try { env.emit(ch, data); } catch (e) { /* 画面がない */ } };
 
   gcal.on('status', s => emit('gcal-status', s));
@@ -104,6 +106,12 @@ function createService(env) {
     'todo:upload': (base64, type) => todo.uploadImage(base64, type),
     'todo:connect': url => todo.connect(url),
     'todo:disconnect': () => todo.disconnect(),
+    'biz:status': () => biz.status(),
+    'biz:check': url => biz.check(url),
+    'biz:request': (method, path, body) => biz.request(method, path, body),
+    'biz:setup': (url, info) => biz.setup(url, info || {}),
+    'biz:join': (url, code) => biz.join(url, code),
+    'biz:disconnect': () => biz.disconnect(),
 
     // ---- ルール ----
     'rule:save': async (rule, opts) => { const r = await manager.saveRule(rule, opts); return { ...r, rules: store.listRules() }; },
@@ -129,7 +137,7 @@ function createService(env) {
   }
 
   return {
-    store, manager, gcal, todo, handlers, call,
+    store, manager, gcal, todo, biz, handlers, call,
     start() { manager.startAll(); },
     stop() { return manager.stopAll(); },
     planNotifications: d => planNotifications(store, d)
@@ -170,7 +178,7 @@ function planNotifications(store, { accountId, inbox, moved }) {
 }
 
 // ---- 書き出し ----
-const PORTABLE_SETTINGS = ['notifications', 'showPreview', 'theme', 'themeMail', 'themeCalendar', 'themeTodo', 'weekStart', 'autoCopyOtp', 'loadRemoteImages', 'todo'];
+const PORTABLE_SETTINGS = ['notifications', 'showPreview', 'theme', 'themeMail', 'themeCalendar', 'themeTodo', 'themeTimecards', 'themeProjects', 'weekStart', 'autoCopyOtp', 'loadRemoteImages', 'todo', 'biz'];
 
 function exportConfig(store, env) {
   const s = store.getSettings();
@@ -185,7 +193,8 @@ function exportConfig(store, env) {
       color: a.color, provider: a.provider, imap: a.imap, smtp: a.smtp
     })),
     rules: store.listRules(),
-    settings: Object.fromEntries(PORTABLE_SETTINGS.filter(k => k in s).map(k => [k, s[k]])),
+    // 会社サーバーはURLだけ（端末の合言葉は持ち出さない。新しい端末は招待コードで登録する）
+    settings: Object.fromEntries(PORTABLE_SETTINGS.filter(k => k in s).map(k => [k, k === 'biz' ? { baseUrl: (s.biz || {}).baseUrl || '' } : s[k]])),
     google: { clientId: google.clientId || '', hidden: google.hidden || [] }
   };
 }
@@ -220,6 +229,8 @@ function importConfig(store, data) {
   store.save();
   const patch = {};
   for (const k of PORTABLE_SETTINGS) if (data.settings && k in data.settings) patch[k] = data.settings[k];
+  if (patch.biz && store.getSecret('bizToken')) delete patch.biz; // この端末がすでに会社サーバーにつながっていれば触らない
+  if (patch.biz) patch.biz = { baseUrl: String(patch.biz.baseUrl || ''), user: null };
   const cur = store.getSettings().google || {};
   if (data.google && data.google.clientId && !cur.clientId) patch.google = { ...cur, clientId: data.google.clientId, hidden: data.google.hidden || cur.hidden || [] };
   store.setSettings(patch);
