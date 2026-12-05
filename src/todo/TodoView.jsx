@@ -18,30 +18,57 @@ const load = (k, d) => { try { return localStorage.getItem(k) || d; } catch (e) 
 const save = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* noop */ } };
 
 // ---------- 最初の接続 ----------
+// 会社のサーバー（社員ひとりずつ別々）か、自分の Todoメモ Web アプリのどちらかにつなぐ
 export function TodoSetup({ settings, onSettings, compact }) {
-  const [url, setUrl] = useState((settings.todo && settings.todo.baseUrl) || '');
+  const [url, setUrl] = useState((settings.todo && settings.todo.mode !== 'company' && settings.todo.baseUrl) || '');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  const [biz, setBiz] = useState(null);
+  const [showWeb, setShowWeb] = useState(false);
+  useEffect(() => { api.biz.status().then(setBiz).catch(() => setBiz({ connected: false })); }, []);
+  const after = async () => onSettings(await api.init().then(d => d.settings));
   async function connect() {
     setBusy(true); setErr('');
-    try {
-      await api.todo.connect(url);
-      onSettings(await api.init().then(d => d.settings));
-    } catch (e) { setErr(e.message); }
+    try { await api.todo.connect(url); await after(); } catch (e) { setErr(e.message); }
     setBusy(false);
   }
-  return (
-    <div className={compact ? 'td-setup compact' : 'card td-setup'}>
-      {!compact && <div className="dialog-title"><h2>Todo&amp;Memo をつなぐ</h2><span className="marker-sticker">Plug it in.</span></div>}
-      <p className="sub">今お使いの Todoメモ（Webアプリ）のURLを入れてください。同じデータをこのアプリでも読み書きでき、Webアプリ版もそのまま使えます。</p>
+  async function useCompany() {
+    setBusy(true); setErr('');
+    try { await api.todo.useCompany(); await after(); } catch (e) { setErr(e.message); }
+    setBusy(false);
+  }
+  const web = (
+    <>
+      <p className="sub">自分の Todoメモ（Webアプリ）のURLを入れると、同じデータをこのアプリでも読み書きできます。</p>
       <div className="field">
         <label htmlFor="td-url">WebアプリのURL</label>
         <input id="td-url" type="url" inputMode="url" value={url} onChange={e => setUrl(e.target.value)} placeholder="https://todo-memo.〇〇〇.workers.dev"
           onKeyDown={e => { if (e.key === 'Enter') connect(); }} />
-        <span className="hint">このURLは端末の中だけに保存します（設定の書き出しファイルには入ります）。</span>
+        <span className="hint">このURLを知っている人は誰でも中身を見られます。人に教えないでください。</span>
       </div>
-      {err && <div className="err">{err}</div>}
       <div><button className="btn-sticker" onClick={connect} disabled={busy || !url.trim()}>{busy ? '確認中…' : 'つなぐ'}</button></div>
+    </>
+  );
+  return (
+    <div className={compact ? 'td-setup compact' : 'card td-setup'}>
+      {!compact && <div className="dialog-title"><h2>Todo&amp;Memo をつなぐ</h2><span className="marker-sticker">Plug it in.</span></div>}
+      {biz && biz.connected ? (
+        <>
+          <div className="td-company">
+            <b>会社のサーバーに自分専用の Todo を作る</b>
+            <span>勤怠と同じ会社のサーバーに保存します。社員ひとりずつ別々で、ほかの人（管理者も含む）からは見えません。PCとスマホで同期されます。</span>
+            <div><button className="btn-sticker" onClick={useCompany} disabled={busy}>{busy ? 'つないでいます…' : 'この Todo を使う'}</button></div>
+          </div>
+          {err && <div className="err">{err}</div>}
+          {showWeb ? web : <button className="linkish td-alt" onClick={() => setShowWeb(true)}>自分の Todoメモ（Webアプリ）につなぐ場合はこちら</button>}
+        </>
+      ) : (
+        <>
+          {biz && <div className="td-company off"><span>会社の Todo を使うには、先に「勤怠」画面で会社のサーバーにつないでください（URLと招待コード）。</span></div>}
+          {web}
+          {err && <div className="err">{err}</div>}
+        </>
+      )}
     </div>
   );
 }
@@ -128,7 +155,7 @@ export default function TodoView({ settings, onSettings, showToast, mobile, them
   return <TodoConnected key={baseUrl} baseUrl={baseUrl} {...{ settings, onSettings, showToast, mobile, theme, onTheme, scope, setScope, tab, setTab }} />;
 }
 
-function TodoConnected({ baseUrl, showToast, mobile, theme, onTheme, scope, setScope, tab, setTab }) {
+function TodoConnected({ baseUrl, settings, showToast, mobile, theme, onTheme, scope, setScope, tab, setTab }) {
   setTodoBase(baseUrl);
   const { data, status, actions } = useStore(baseUrl);
   const [quick, setQuick] = useState(null);
@@ -266,7 +293,7 @@ function TodoConnected({ baseUrl, showToast, mobile, theme, onTheme, scope, setS
           <button className="nav-add" onClick={addList}>＋ {scope === 'private' ? 'リスト' : '案件'}を追加</button>
           <button className={'td-manage' + (tab === 'lists' ? ' on' : '')} onClick={() => setTab('lists')}>リストを管理・同期の状態</button>
           <div className="spacer" />
-          <div className="tree-hint">Webアプリ版と同じデータです。どちらで変えても同期されます。リストはドラッグで並べ替え、右クリックでメニュー。</div>
+          <div className="tree-hint">{settings.todo && settings.todo.mode === 'company' ? '会社のサーバーにある自分専用のデータです（ほかの人からは見えません）。' : 'Webアプリ版と同じデータです。どちらで変えても同期されます。'}リストはドラッグで並べ替え、右クリックでメニュー。</div>
         </aside>
         <section className={'card td-main tab-' + tab} ref={mainRef}>{body}</section>
       </div>

@@ -91,6 +91,14 @@ for (const [d, it, a, k, tok] of [
   ['2026-11-02', 'スパイス発注（ガラムマサラ）', 22100], ['2026-11-08', '撮影用の食材（ラム肉）', 6480, 'cost', Y], ['2026-11-15', '撮影小道具（器）', 4200, 'cost', Y], ['2026-11-22', 'イベント出店 売上', 38000, 'revenue'],
   ['2026-12-01', 'スパイス発注（カルダモン）', 15800], ['2026-12-03', '撮影用の食材（えび・ココナッツミルク）', 4120, 'cost', Y]
 ]) await ent(d, it, a, k, tok);
+await api('PUT', '/api/admin/google-client', { clientId: '123-test.apps.googleusercontent.com', clientSecret: 'GOCSPX-seed' }, A);
 writeConf(adminDir, A, setup.user);
-if (memberDir) writeConf(memberDir, Y, yamada);
+if (memberDir) {
+  writeConf(memberDir, Y, yamada);
+  // 社員の端末：Google・Todo の設定なし（会社の設定で始める）
+  const f = path.join(memberDir, 'config.json'); const c = JSON.parse(fs.readFileSync(f, 'utf8'));
+  delete c.settings.google; delete c.settings.todo;
+  for (const k of Object.keys(c.secrets || {})) if (k.startsWith('google.')) delete c.secrets[k];
+  fs.writeFileSync(f, JSON.stringify(c, null, 2));
+}
 console.log(JSON.stringify({ ok: true, days: jobs.length }));

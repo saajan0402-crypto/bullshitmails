@@ -185,9 +185,9 @@ export default function Settings(p) {
             {settings.todo && settings.todo.baseUrl ? (
               <div className="row-card wrap">
                 <div className="grow">
-                  <b>Webアプリ版とつながっています</b>
-                  <small>{settings.todo.baseUrl}</small>
-                  <small>PC・スマホ・ブラウザのどこで変えても同期されます。古い内容での上書きはしません（他の端末で先に変えていたら、そちらを取り込みます）。</small>
+                  <b>{settings.todo.mode === 'company' ? '会社のサーバー（自分専用）とつながっています' : 'Webアプリ版とつながっています'}</b>
+                  <small>{settings.todo.mode === 'company' ? '社員ひとりずつ別々で、ほかの人からは見えません。' : settings.todo.baseUrl}</small>
+                  <small>PC・スマホのどこで変えても同期されます。古い内容での上書きはしません（他の端末で先に変えていたら、そちらを取り込みます）。</small>
                 </div>
                 <div className="row-actions">
                   <button className="btn" onClick={async () => { if (window.confirm('接続先の設定を外しますか？（サーバーのデータは消えません）')) { await api.todo.disconnect(); p.onSettings({}); } }}>接続を外す</button>

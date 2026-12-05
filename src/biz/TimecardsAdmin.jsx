@@ -242,6 +242,38 @@ export function CompanyTab({ ctx, showToast, onSaved }) {
         </div>
       </section>
       <div className="dialog-foot"><button className="btn-sticker" disabled={busy} onClick={save}>{busy ? '保存しています…' : '保存'}</button></div>
+      <GoogleShare showToast={showToast} />
     </div>
+  );
+}
+
+// 社員が各自の Google カレンダーをつなげるように、この端末の Google 連携の設定（クライアントID・シークレット）を会社のサーバーに預ける
+function GoogleShare({ showToast }) {
+  const [st, setSt] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const load = () => biz('GET', '/api/google-client/status').then(setSt).catch(() => setSt({ shared: false }));
+  useEffect(() => { load(); }, []);
+  const share = async () => {
+    setBusy(true);
+    try { const r = await window.bsm.biz.shareGoogle(); setSt(r); showToast('Googleカレンダーの連携を社員に配りました'); } catch (e) { showToast(e.message); } finally { setBusy(false); }
+  };
+  const stop = async () => {
+    setBusy(true);
+    try { setSt(await biz('DELETE', '/api/admin/google-client')); showToast('配るのをやめました（つないだ社員はそのまま使えます）'); } catch (e) { showToast(e.message); } finally { setBusy(false); }
+  };
+  return (
+    <section className="card bz-panel">
+      <div className="bz-panel-head"><h3>Googleカレンダー（社員それぞれのアカウント）</h3></div>
+      <div className="bz-muted">このPCのカレンダー連携の設定（Google Cloud のクライアントID・シークレット）を会社のサーバーに預けると、社員はカレンダー画面の「Googleでログイン」だけで自分の Google カレンダーをつなげます。社員の予定はそれぞれの端末にだけ表示され、ほかの人には見えません。</div>
+      {st && (st.shared
+        ? <div className="bz-note">配布中です（{String(st.clientId || '').slice(0, 18)}…）。</div>
+        : <div className="bz-muted">まだ配っていません。</div>)}
+      <div className="bz-warn">Google Cloud の「OAuth 同意画面」がテスト中の場合は、社員の Google アカウント（メールアドレス）を「テストユーザー」に追加してください。追加していない人はログインできません。</div>
+      <div className="bz-toolbar">
+        <button className="btn-sticker" disabled={busy} onClick={share}>{st && st.shared ? 'このPCの設定で配り直す' : 'このPCの設定を社員に配る'}</button>
+        {st && st.shared && <button className="btn" disabled={busy} onClick={stop}>配るのをやめる</button>}
+        <button className="linkish" onClick={() => window.bsm.openExternal('https://console.cloud.google.com/auth/audience')}>Google Cloud（テストユーザー）を開く</button>
+      </div>
+    </section>
   );
 }

@@ -72,7 +72,15 @@ async function migrate(db) {
   if (cols.length && !cols.some(c => c.name === 'manual')) await run(db, 'ALTER TABLE days ADD COLUMN manual INTEGER NOT NULL DEFAULT 0');
   await db.batch([
     db.prepare(`CREATE TABLE IF NOT EXISTS project_entries (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, date TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'cost', item TEXT NOT NULL DEFAULT '', amount INTEGER NOT NULL DEFAULT 0, created_by TEXT, created_at TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0)`),
-    db.prepare('CREATE INDEX IF NOT EXISTS project_entries_project ON project_entries(project_id, date)')
+    db.prepare('CREATE INDEX IF NOT EXISTS project_entries_project ON project_entries(project_id, date)'),
+    db.prepare('CREATE TABLE IF NOT EXISTS todo_seq (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL)'),
+    db.prepare(`CREATE TABLE IF NOT EXISTS todo_projects (user_id TEXT NOT NULL, id TEXT NOT NULL, scope TEXT NOT NULL, name TEXT NOT NULL, color TEXT NOT NULL, sort_order REAL NOT NULL DEFAULT 1, deleted_at TEXT, rev INTEGER NOT NULL DEFAULT 1, seq INTEGER NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (user_id, id))`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS todo_tasks (user_id TEXT NOT NULL, id TEXT NOT NULL, scope TEXT NOT NULL, project_id TEXT NOT NULL, title TEXT NOT NULL, due TEXT, completed_at TEXT, sort_order REAL NOT NULL DEFAULT 1, deleted_at TEXT, rev INTEGER NOT NULL DEFAULT 1, seq INTEGER NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (user_id, id))`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS todo_memos (user_id TEXT NOT NULL, id TEXT NOT NULL, scope TEXT NOT NULL, title TEXT NOT NULL DEFAULT '', blocks TEXT NOT NULL DEFAULT '[]', pinned INTEGER NOT NULL DEFAULT 0, on_dashboard INTEGER NOT NULL DEFAULT 0, sort_order REAL NOT NULL DEFAULT 1, deleted_at TEXT, rev INTEGER NOT NULL DEFAULT 1, seq INTEGER NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (user_id, id))`),
+    db.prepare('CREATE INDEX IF NOT EXISTS todo_projects_seq ON todo_projects(user_id, seq)'),
+    db.prepare('CREATE INDEX IF NOT EXISTS todo_tasks_seq ON todo_tasks(user_id, seq)'),
+    db.prepare('CREATE INDEX IF NOT EXISTS todo_memos_seq ON todo_memos(user_id, seq)'),
+    db.prepare(`CREATE TABLE IF NOT EXISTS todo_images (key TEXT NOT NULL, part INTEGER NOT NULL, user_id TEXT NOT NULL, type TEXT NOT NULL, data BLOB NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (key, part))`)
   ]);
   migrated = true;
 }
@@ -80,7 +88,7 @@ async function migrate(db) {
 async function getSettings(db) {
   const rows = await all(db, 'SELECT k, v FROM settings');
   const s = {};
-  for (const r of rows) { try { s[r.k] = JSON.parse(r.v); } catch (e) { /* noop */ } }
+  for (const r of rows) { if (r.k.startsWith('secret.')) continue; try { s[r.k] = JSON.parse(r.v); } catch (e) { /* noop */ } }
   return withDefaults(s);
 }
 async function audit(db, actor, target, date, action, detail) {
@@ -287,6 +295,19 @@ async function handle(req, env) {
     const token = await issueDevice(db, user.id, b.device);
     await audit(db, user.id, user.id, null, 'device.join', { device: b.device || '' });
     return json({ token, user: userOut(user, true) });
+  }
+
+  // Todo の画像（キーは推測できない UUID。<img> から読むので合言葉なしで返す。Todo&Memo の Web版と同じ考え方）
+  if (path.startsWith('/img/') && method === 'GET') {
+    const key = decodeURIComponent(path.slice(5));
+    if (!/^[\w-]{20,64}\.(png|jpg|webp|gif)$/.test(key)) return err(404, 'Not found');
+    const parts = await all(db, 'SELECT type, data FROM todo_images WHERE key = ? ORDER BY part', key);
+    if (!parts.length) return new Response('not found', { status: 404 });
+    const chunks = parts.map(p => new Uint8Array(p.data));
+    const total = chunks.reduce((n, c) => n + c.length, 0);
+    const buf = new Uint8Array(total); let off = 0;
+    for (const c of chunks) { buf.set(c, off); off += c.length; }
+    return new Response(buf, { headers: { 'content-type': parts[0].type, 'cache-control': 'public, max-age=31536000, immutable' } });
   }
 
   if (!path.startsWith('/api/')) return err(404, 'Not found');
@@ -531,6 +552,34 @@ async function handle(req, env) {
     return json({ audit: rows.map(r => ({ id: r.id, actorId: r.actor_id, targetUser: r.target_user, date: r.date, action: r.action, detail: JSON.parse(r.detail || '{}'), at: r.at })) });
   }
 
+  // ----- Todo&Memo（社員ひとりずつ別々。ほかの人のものは見えない） -----
+  if (path.startsWith('/api/todo/')) return todoRoute(req, db, me, path.slice('/api/todo'.length), method, url);
+
+  // ----- Googleカレンダーの接続設定（管理者が登録 → 社員のアプリが受け取り、各自の Google アカウントでログイン） -----
+  if (path === '/api/google-client' && method === 'GET') {
+    const r = await one(db, "SELECT v FROM settings WHERE k = 'secret.googleClient'");
+    if (!r) fail(404, '会社のGoogle連携はまだ設定されていません。管理者に伝えてください');
+    return json(JSON.parse(r.v));
+  }
+  if (path === '/api/google-client/status' && method === 'GET') {
+    const r = await one(db, "SELECT v FROM settings WHERE k = 'secret.googleClient'");
+    return json(r ? { shared: true, clientId: JSON.parse(r.v).clientId } : { shared: false });
+  }
+  if (path === '/api/admin/google-client' && method === 'PUT') {
+    requireAdmin(me);
+    const b = await body();
+    const clientId = String(b.clientId || '').trim(), clientSecret = String(b.clientSecret || '').trim();
+    if (!/\.apps\.googleusercontent\.com$/.test(clientId) || !clientSecret) fail(400, 'Google のクライアントIDとシークレットが正しくありません');
+    await run(db, "INSERT OR REPLACE INTO settings (k, v) VALUES ('secret.googleClient', ?)", JSON.stringify({ clientId, clientSecret }));
+    await audit(db, me.id, null, null, 'google.share', { clientId });
+    return json({ shared: true, clientId });
+  }
+  if (path === '/api/admin/google-client' && method === 'DELETE') {
+    requireAdmin(me);
+    await run(db, "DELETE FROM settings WHERE k = 'secret.googleClient'");
+    return json({ shared: false });
+  }
+
   // ----- 案件（全員が見て編集できる。削除は作成者か管理者） -----
   if (path === '/api/projects' && method === 'GET') {
     const rows = await all(db, 'SELECT * FROM projects WHERE deleted = 0 ORDER BY updated_at DESC');
@@ -582,6 +631,114 @@ async function handle(req, env) {
   }
 
   return err(404, 'Not found');
+}
+
+// ---------- Todo&Memo（Web版 todo-memo と同じAPIの形。user_id で分ける） ----------
+// 守っていること：更新は1件ずつの条件付き（rev）、時刻はサーバー、削除は論理削除、再送は冪等
+const TODO_KINDS = {
+  projects: { table: 'todo_projects', fields: ['scope', 'name', 'color', 'sort_order'] },
+  tasks: { table: 'todo_tasks', fields: ['scope', 'project_id', 'title', 'due', 'completed_at', 'sort_order'] },
+  memos: { table: 'todo_memos', fields: ['scope', 'title', 'blocks', 'pinned', 'on_dashboard', 'sort_order'] }
+};
+const TODO_COL = { projectId: 'project_id', completedAt: 'completed_at', sortOrder: 'sort_order', onDashboard: 'on_dashboard' };
+const IMG_EXT = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif' };
+const IMG_PART = 900 * 1024;
+
+function todoShape(kind, r) {
+  const o = { id: r.id, scope: r.scope, sortOrder: r.sort_order, deletedAt: r.deleted_at, rev: r.rev, seq: r.seq, updatedAt: r.updated_at };
+  if (kind === 'projects') return { ...o, name: r.name, color: r.color };
+  if (kind === 'tasks') return { ...o, projectId: r.project_id, title: r.title, due: r.due, completedAt: r.completed_at };
+  let blocks = [];
+  try { blocks = JSON.parse(r.blocks); } catch (e) { /* noop */ }
+  return { ...o, title: r.title, blocks, pinned: !!r.pinned, onDashboard: !!r.on_dashboard };
+}
+function todoCols(kind, b) {
+  const allowed = new Set(TODO_KINDS[kind].fields); const out = {};
+  for (const [k, v] of Object.entries(b || {})) {
+    const col = TODO_COL[k] || k;
+    if (!allowed.has(col)) continue;
+    if (col === 'blocks') { const t = JSON.stringify(v ?? []); if (t.length > 200000) fail(413, 'メモが長すぎます'); out[col] = t; }
+    else if (col === 'pinned' || col === 'on_dashboard') out[col] = v ? 1 : 0;
+    else if (typeof v === 'string') out[col] = v.slice(0, 2000);
+    else out[col] = v === undefined ? null : v;
+  }
+  return out;
+}
+const todoSeq = async db => (await run(db, "INSERT INTO todo_seq (at) VALUES (datetime('now'))")).meta.last_row_id;
+const todoOne = async (db, kind, uidv, id) => { const r = await one(db, `SELECT * FROM ${TODO_KINDS[kind].table} WHERE user_id = ? AND id = ?`, uidv, id); return r ? todoShape(kind, r) : null; };
+
+async function todoRoute(req, db, me, sub, method, url) {
+  const U = me.id;
+  if (sub === '/sync' && method === 'GET') {
+    const since = Number(url.searchParams.get('since') || 0);
+    // はじめて使う人には最初のリストを用意する
+    if (since === 0) {
+      const n = await one(db, 'SELECT COUNT(*) AS n FROM todo_projects WHERE user_id = ?', U);
+      if (!n || n.n === 0) {
+        for (const [id, scope, name, color, order] of [['p_work', 'business', '仕事', 'slate', 1], ['p_life', 'private', 'プライベート', 'olive', 1]]) {
+          const q = await todoSeq(db);
+          await run(db, "INSERT OR IGNORE INTO todo_projects (user_id, id, scope, name, color, sort_order, rev, seq, updated_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?, datetime('now'))", U, id, scope, name, color, order, q);
+        }
+      }
+    }
+    const out = {}; let max = since;
+    for (const kind of Object.keys(TODO_KINDS)) {
+      const rows = await all(db, `SELECT * FROM ${TODO_KINDS[kind].table} WHERE user_id = ? AND seq > ? ORDER BY seq LIMIT 2000`, U, since);
+      out[kind] = rows.map(r => todoShape(kind, r));
+      for (const r of rows) if (r.seq > max) max = r.seq;
+    }
+    return json({ seq: max, serverTime: nowIso(), ...out });
+  }
+  if (sub === '/images' && method === 'POST') {
+    const type = (req.headers.get('content-type') || '').split(';')[0];
+    const ext = IMG_EXT[type];
+    if (!ext) fail(415, '対応していない画像形式です');
+    const buf = new Uint8Array(await req.arrayBuffer());
+    if (buf.byteLength > 10 * 1024 * 1024) fail(413, '画像は10MBまでです');
+    const key = `${crypto.randomUUID()}.${ext}`;
+    const stmts = [];
+    for (let i = 0, part = 0; i < buf.byteLength; i += IMG_PART, part++) {
+      stmts.push(db.prepare('INSERT INTO todo_images (key, part, user_id, type, data, created_at) VALUES (?, ?, ?, ?, ?, ?)').bind(key, part, U, type, buf.slice(i, i + IMG_PART), nowIso()));
+    }
+    await db.batch(stmts);
+    return json({ key, url: `/img/${key}` });
+  }
+  const m = sub.match(/^\/(projects|tasks|memos)\/([A-Za-z0-9_-]{1,64})$/);
+  if (!m) return err(404, 'not found');
+  const [, kind, id] = m;
+  const T = TODO_KINDS[kind].table;
+  if (method === 'PUT') {
+    const b = await req.json().catch(() => ({}));
+    const cols = todoCols(kind, b);
+    const rev = Number(b.rev ?? 0);
+    const q = await todoSeq(db);
+    const names = Object.keys(cols);
+    if (rev === 0) {
+      await run(db, `INSERT OR IGNORE INTO ${T} (user_id, id, ${names.join(',')}, deleted_at, rev, seq, updated_at) VALUES (?, ?, ${names.map(() => '?').join(',')}, NULL, 1, ?, datetime('now'))`, U, id, ...names.map(n => cols[n]), q);
+      return json(await todoOne(db, kind, U, id));
+    }
+    if (!names.length) fail(400, 'no fields');
+    const r = await run(db, `UPDATE ${T} SET ${names.map(n => `${n} = ?`).join(',')}, rev = rev + 1, seq = ?, updated_at = datetime('now') WHERE user_id = ? AND id = ? AND rev = ? AND deleted_at IS NULL`, ...names.map(n => cols[n]), q, U, id, rev);
+    if (!r.meta || r.meta.changes === 0) {
+      const cur = await todoOne(db, kind, U, id);
+      if (!cur) return err(404, 'not found');
+      return json({ conflict: true, current: cur }, 409);
+    }
+    return json(await todoOne(db, kind, U, id));
+  }
+  if (method === 'DELETE') {
+    const rev = Number(url.searchParams.get('rev') || 0);
+    const q = await todoSeq(db);
+    const r = await run(db, `UPDATE ${T} SET deleted_at = datetime('now'), rev = rev + 1, seq = ?, updated_at = datetime('now') WHERE user_id = ? AND id = ? AND rev = ? AND deleted_at IS NULL`, q, U, id, rev);
+    if (!r.meta || r.meta.changes === 0) {
+      const cur = await todoOne(db, kind, U, id);
+      if (!cur) return err(404, 'not found');
+      if (cur.deletedAt) return json(cur);
+      return json({ conflict: true, current: cur }, 409);
+    }
+    return json(await todoOne(db, kind, U, id));
+  }
+  return err(404, 'not found');
 }
 
 function userFields(b) {

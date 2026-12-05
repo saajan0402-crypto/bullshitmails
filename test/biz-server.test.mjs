@@ -186,6 +186,50 @@ await t('案件の原価メモ：だれでも追加・一覧に入る・削除�
   const up = await api('PUT', '/api/projects/anoma', { ...pj, note: 'メモ' }, A);
   assert.equal(up.data.project.entries.length, 1); // 案件を保存してもメモは消えない
 });
+await t('Todo：社員ひとりずつ別々・最初のリスト・先祖返りは409・論理削除', async () => {
+  const s0 = await api('GET', '/api/todo/sync?since=0', null, C);
+  assert.equal(s0.status, 200); assert.deepEqual(s0.data.projects.map(p => p.name).sort(), ['プライベート', '仕事']);
+  const t1 = await api('PUT', '/api/todo/tasks/t_abc', { scope: 'business', projectId: 'p_work', title: '見積もりを送る', sortOrder: 1, rev: 0 }, C);
+  assert.equal(t1.data.rev, 1); assert.equal(t1.data.title, '見積もりを送る');
+  assert.equal((await api('PUT', '/api/todo/tasks/t_abc', { title: '二重送信', rev: 0 }, C)).data.title, '見積もりを送る'); // 再送は冪等
+  const up = await api('PUT', '/api/todo/tasks/t_abc', { title: '見積もりを送る（A社）', rev: 1 }, C);
+  assert.equal(up.data.rev, 2);
+  const stale = await api('PUT', '/api/todo/tasks/t_abc', { title: '古い端末から', rev: 1 }, C);
+  assert.equal(stale.status, 409); assert.equal(stale.data.current.title, '見積もりを送る（A社）');
+  // 別の社員・管理者からは見えない（同じIDでも別物）
+  const other = await api('GET', '/api/todo/sync?since=0', null, A);
+  assert.ok(!other.data.tasks.some(x => x.id === 't_abc'));
+  assert.equal((await api('PUT', '/api/todo/tasks/t_abc', { title: '乗っ取り', rev: 2 }, A)).status, 404);
+  const del = await api('DELETE', '/api/todo/tasks/t_abc?rev=2', null, C);
+  assert.ok(del.data.deletedAt);
+  const since = await api('GET', `/api/todo/sync?since=${s0.data.seq}`, null, C);
+  assert.ok(since.data.tasks.some(x => x.id === 't_abc' && x.deletedAt));
+  assert.equal((await api('GET', '/api/todo/sync?since=0')).status, 401);
+});
+await t('Todo：画像（大きめでも分割して保存・<img>で読める）', async () => {
+  const big = new Uint8Array(2 * 1024 * 1024 + 123); for (let i = 0; i < big.length; i++) big[i] = i % 251;
+  const res = await fetch(BASE + '/api/todo/images', { method: 'POST', headers: { 'content-type': 'image/png', authorization: 'Bearer ' + C }, body: big });
+  const d = await res.json();
+  assert.equal(res.status, 200, JSON.stringify(d)); assert.match(d.url, /^\/img\/[\w-]+\.png$/);
+  const img = await fetch(BASE + d.url);
+  assert.equal(img.headers.get('content-type'), 'image/png');
+  const got = new Uint8Array(await img.arrayBuffer());
+  assert.equal(got.length, big.length); assert.equal(got[1234567], big[1234567]);
+  const bad = await fetch(BASE + '/api/todo/images', { method: 'POST', headers: { 'content-type': 'text/plain', authorization: 'Bearer ' + C }, body: 'x' });
+  assert.equal(bad.status, 415);
+});
+await t('Googleカレンダー：管理者が預けた設定を社員が受け取れる（設定一覧には出ない）', async () => {
+  assert.equal((await api('GET', '/api/google-client', null, C)).status, 404);
+  assert.equal((await api('PUT', '/api/admin/google-client', { clientId: 'x.apps.googleusercontent.com', clientSecret: 's' }, C)).status, 403);
+  assert.equal((await api('PUT', '/api/admin/google-client', { clientId: 'bad', clientSecret: 's' }, A)).status, 400);
+  await api('PUT', '/api/admin/google-client', { clientId: '123-abc.apps.googleusercontent.com', clientSecret: 'GOCSPX-test' }, A);
+  const g = await api('GET', '/api/google-client', null, C);
+  assert.equal(g.data.clientId, '123-abc.apps.googleusercontent.com'); assert.equal(g.data.clientSecret, 'GOCSPX-test');
+  const me = await api('GET', '/api/me', null, C);
+  assert.ok(!JSON.stringify(me.data.settings).includes('GOCSPX')); // 設定の一覧には秘密を入れない
+  assert.equal((await api('GET', '/api/google-client/status', null, C)).data.shared, true);
+  assert.equal((await api('DELETE', '/api/admin/google-client', null, A)).data.shared, false);
+});
 await t('設定の保存・おかしな値は断る', async () => {
   const r = await api('PUT', '/api/admin/settings', { specialClause: true, legalHolidayDow: 6, holidays: [{ date: '2026-12-29', name: '年末休業' }] }, A);
   assert.equal(r.data.settings.specialClause, true); assert.equal(r.data.settings.holidays.length, 1);

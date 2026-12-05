@@ -48,6 +48,33 @@ class BizClient {
     return r;
   }
 
+  /** 画像などのバイナリを送る（Todo の画像） */
+  async upload(path, buf, type) {
+    const token = this.store.getSecret(SECRET);
+    if (!token) throw new Error('会社のサーバーにまだ接続していません');
+    const res = await fetch(this.base() + path, { method: 'POST', headers: { 'content-type': type, authorization: 'Bearer ' + token }, body: buf, signal: AbortSignal.timeout(60000) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `画像をアップロードできませんでした（HTTP ${res.status}）`);
+    return data.url;
+  }
+
+  /** 管理者：この端末の Google カレンダー連携の鍵（クライアントID・シークレット）を会社のサーバーに預け、社員に配る */
+  async shareGoogle(gcal) {
+    const c = gcal.config();
+    const secret = this.store.getSecret('google.clientSecret');
+    if (!c.clientId || !secret) throw new Error('この端末にGoogleカレンダーの設定がありません。先にカレンダー画面で設定してください');
+    const r = await this.request('PUT', '/api/admin/google-client', { clientId: c.clientId, clientSecret: secret });
+    if (r.status !== 200) throw new Error(r.data.error || '登録できませんでした');
+    return r.data;
+  }
+
+  /** 社員：会社の Google 連携の鍵を受け取って、この端末に保存する（ログインは各自の Google アカウントで） */
+  async pullGoogle(gcal) {
+    const r = await this.request('GET', '/api/google-client');
+    if (r.status !== 200) throw new Error(r.data.error || '会社のGoogle連携を受け取れませんでした');
+    return gcal.saveClient(r.data.clientId, r.data.clientSecret);
+  }
+
   async check(url) {
     const base = normalizeBase(url);
     const r = await this.raw(base, 'GET', '/api/health');

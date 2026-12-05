@@ -319,3 +319,10 @@ html.mobile .bz-dialog .grid2 { grid-template-columns: 1fr; }
 .m-welcome-alt { font-size: 13px; color: var(--muted); line-height: 1.8; margin-top: 10px; }
 .m-welcome-links { display: flex; gap: 22px; justify-content: center; }
 .m-welcome-links .linkish { font-size: 14px; }
+
+/* Todo：会社のサーバー */
+.td-company { display: flex; flex-direction: column; gap: 8px; padding: 16px 18px; border-radius: 14px; background: var(--yellow-soft); border: 1.5px solid var(--yellow); }
+.td-company b { font-size: 15px; }
+.td-company span { font-size: 13px; color: var(--text-2); line-height: 1.7; }
+.td-company.off { background: var(--surface-2); border-color: var(--line); }
+.td-alt { align-self: flex-start; font-size: 12.5px; }

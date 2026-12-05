@@ -21,8 +21,8 @@ function createService(env) {
   const store = new Store(env.dataDir, env.crypto);
   const manager = new MailManager(store);
   const gcal = new GoogleCalendar(store, url => env.openExternal(url));
-  const todo = new TodoClient(store);
   const biz = new BizClient(store, env.platform === 'android' ? 'スマホ（Android）' : 'PC');
+  const todo = new TodoClient(store, biz);
   const emit = (ch, data) => { try { env.emit(ch, data); } catch (e) { /* 画面がない */ } };
 
   gcal.on('status', s => emit('gcal-status', s));
@@ -106,6 +106,9 @@ function createService(env) {
     'todo:upload': (base64, type) => todo.uploadImage(base64, type),
     'todo:connect': url => todo.connect(url),
     'todo:disconnect': () => todo.disconnect(),
+    'todo:useCompany': () => todo.useCompany(),
+    'biz:shareGoogle': () => biz.shareGoogle(gcal),
+    'gcal:useCompany': () => biz.pullGoogle(gcal),
     'biz:status': () => biz.status(),
     'biz:check': url => biz.check(url),
     'biz:request': (method, path, body) => biz.request(method, path, body),

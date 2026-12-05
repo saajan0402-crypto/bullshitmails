@@ -18,11 +18,17 @@ function normalizeBase(url) {
   }
 }
 
+// つなぎ先は2通り：
+//   personal … 自分の Todoメモ Web アプリ（todo-memo）。URL だけで読み書きできる
+//   company  … 会社のサーバー（BullShitJobs の勤怠と同じ）。社員ひとりずつ別々で、端末の合言葉で守られる
 class TodoClient {
-  constructor(store) { this.store = store; }
+  constructor(store, biz) { this.store = store; this.biz = biz; }
+
+  conf() { return this.store.getSettings().todo || {}; }
+  company() { return this.conf().mode === 'company'; }
 
   base() {
-    const t = this.store.getSettings().todo || {};
+    const t = this.conf();
     if (!t.baseUrl) throw new Error('Todo&Memo の接続先（WebアプリのURL）が未設定です');
     return t.baseUrl;
   }
@@ -30,6 +36,7 @@ class TodoClient {
   /** 画面からの API 呼び出し。409 などもそのまま返す（画面側で取り込みを判断する） */
   async request(method, path, body) {
     if (!/^\/api\//.test(path)) throw new Error('不正なパスです');
+    if (this.company()) return this.biz.request(method, '/api/todo' + path.slice(4), body);
     // スマホ版は画面からの受け渡しで「本文なし」が null になるので、null も本文なしとして扱う。
     // GET / DELETE には本文を付けない（付けると fetch がエラーにする）
     const hasBody = body != null && method !== 'GET' && method !== 'DELETE';
@@ -44,6 +51,7 @@ class TodoClient {
   }
 
   async uploadImage(base64, type) {
+    if (this.company()) return this.biz.upload('/api/todo/images', Buffer.from(base64, 'base64'), type);
     const res = await fetch(this.base() + '/api/images', {
       method: 'POST',
       headers: { 'content-type': type },
@@ -67,14 +75,22 @@ class TodoClient {
     const data = await res.json().catch(() => null);
     if (res.status === 401 || res.status === 403) throw new Error('アクセスが制限されています（Cloudflare Access など）');
     if (!res.ok || !data || typeof data.seq !== 'number') throw new Error('Todo&Memo のWebアプリのURLではないようです');
-    const cur = this.store.getSettings().todo || {};
-    this.store.setSettings({ todo: { ...cur, baseUrl: base } });
+    this.store.setSettings({ todo: { mode: 'personal', baseUrl: base } });
     return { baseUrl: base };
   }
 
+  /** 会社のサーバーにある自分専用の Todo を使う（勤怠と同じ接続を使う） */
+  async useCompany() {
+    const st = this.biz.status();
+    if (!st.connected) throw new Error('先に「勤怠」画面で会社のサーバーにつないでください');
+    const r = await this.biz.request('GET', '/api/todo/sync?since=999999999999');
+    if (r.status !== 200) throw new Error((r.data && r.data.error) || '会社のサーバーの Todo を使えませんでした');
+    this.store.setSettings({ todo: { mode: 'company', baseUrl: st.baseUrl } });
+    return { baseUrl: st.baseUrl, mode: 'company' };
+  }
+
   disconnect() {
-    const cur = this.store.getSettings().todo || {};
-    this.store.setSettings({ todo: { ...cur, baseUrl: '' } });
+    this.store.setSettings({ todo: { mode: '', baseUrl: '' } });
     return true;
   }
 }

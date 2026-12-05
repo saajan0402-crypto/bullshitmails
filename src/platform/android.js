@@ -187,7 +187,8 @@ export async function installAndroidBridge() {
       request: (method, path, body) => call('todo:request', method, path, body),
       upload: (base64, type) => call('todo:upload', base64, type),
       connect: url => call('todo:connect', url),
-      disconnect: () => call('todo:disconnect')
+      disconnect: () => call('todo:disconnect'),
+      useCompany: () => call('todo:useCompany')
     },
     biz: {
       status: () => call('biz:status'),
@@ -195,7 +196,8 @@ export async function installAndroidBridge() {
       request: (method, path, body) => call('biz:request', method, path, body),
       setup: (url, info) => call('biz:setup', url, info),
       join: (url, code) => call('biz:join', url, code),
-      disconnect: () => call('biz:disconnect')
+      disconnect: () => call('biz:disconnect'),
+      shareGoogle: () => call('biz:shareGoogle')
     },
     gcal: {
       status: () => call('gcal:status'),
@@ -203,6 +205,7 @@ export async function installAndroidBridge() {
       signIn: () => call('gcal:signIn'),
       cancelSignIn: () => call('gcal:cancelSignIn'),
       signOut: () => call('gcal:signOut'),
+      useCompany: () => call('gcal:useCompany'),
       calendars: () => call('gcal:calendars'),
       events: (ids, a, b) => call('gcal:events', ids, a, b),
       create: (ev, o) => call('gcal:create', ev, o),
