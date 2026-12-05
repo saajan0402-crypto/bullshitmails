@@ -9,8 +9,9 @@ import { TeamTab, MonthTab, AlertsTab, MembersTab, CompanyTab, AlertList } from 
 import { Stat, MonthPicker } from './ui.jsx';
 import './biz.css';
 
+// 社員：自分の打刻・勤務表・休暇・申請。管理者（経営者）は打刻・有給の対象外で、社員の確認と承認だけ
 const TABS = [['home', '打刻'], ['sheet', '勤務表'], ['leave', '休暇'], ['req', '申請']];
-const ADMIN_TABS = [['team', '全員'], ['month', '月次集計'], ['alerts', 'アラート'], ['members', '社員'], ['company', '会社設定']];
+const ADMIN_TABS = [['team', '全員'], ['sheet', '勤務表'], ['leave', '休暇'], ['req', '承認'], ['month', '月次集計'], ['alerts', 'アラート'], ['members', '社員'], ['company', '会社設定']];
 
 export function BizShell({ mobile, mode, theme, onTheme, children }) {
   if (!mobile) return <div className="bz-desktop">{children}</div>;
@@ -34,7 +35,7 @@ export default function TimecardsView(props) {
   return <BizGate {...props} mode="timecards" title="BullShitTimecards">{me => <Timecards {...props} me={me} />}</BizGate>;
 }
 
-function useNow(ms = 15000) {
+function useNow(ms = 10000) {
   const [now, setNow] = useState(Date.now());
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), ms); return () => clearInterval(t); }, [ms]);
   return now;
@@ -43,11 +44,15 @@ function useNow(ms = 15000) {
 function Timecards({ me, mobile, theme, onTheme, showToast }) {
   const admin = me.isAdmin;
   const myId = me.user.id;
-  const [tab, setTabRaw] = useState(() => { try { return localStorage.getItem('bsm.tcTab') || 'home'; } catch (e) { return 'home'; } });
+  const [tab, setTabRaw] = useState(() => {
+    let t = 'home'; try { t = localStorage.getItem('bsm.tcTab') || 'home'; } catch (e) { /* noop */ }
+    const ok = (admin ? ADMIN_TABS : TABS).some(([k]) => k === t);
+    return ok ? t : admin ? 'team' : 'home';
+  });
   const setTab = t => { setTabRaw(t); try { localStorage.setItem('bsm.tcTab', t); } catch (e) { /* noop */ } };
   const [data, setData] = useState(null);
   const [err, setErr] = useState('');
-  const [viewUser, setViewUser] = useState(myId);
+  const [viewUser, setViewUser] = useState(admin ? null : myId);
   const [dialog, setDialog] = useState(null);
   const now = useNow();
 
@@ -70,12 +75,13 @@ function Timecards({ me, mobile, theme, onTheme, showToast }) {
     for (const [k, list] of [['days', data.days], ['leaves', data.leaves], ['grants', data.grants], ['requests', data.requests]]) {
       for (const x of list) if (per[x.userId]) per[x.userId][k].push(x);
     }
-    return { settings, users: data.users, per };
+    const staff = data.users.filter(u => u.role !== 'admin' && u.active);
+    return { settings, users: data.users, staff, per };
   }, [data]);
   const bucket = Math.floor(now / 300000);
   const alerts = useMemo(() => {
     if (!ctx) return {};
-    return Object.fromEntries(Object.values(ctx.per).map(p => [p.user.id, L.computeAlerts({ ...p, settings: ctx.settings, now: Date.now() })]));
+    return Object.fromEntries(ctx.staff.map(u => [u.id, L.computeAlerts({ ...ctx.per[u.id], settings: ctx.settings, now: Date.now() })]));
   }, [ctx, bucket]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const run = async (fn, okMsg) => {
@@ -87,9 +93,11 @@ function Timecards({ me, mobile, theme, onTheme, showToast }) {
       setData(d => ({ ...d, days: [...d.days.filter(x => !(x.userId === myId && x.date === r.day.date)), r.day] }));
       return r;
     }, () => `${{ in: '出勤', out: '退勤', break_start: '休憩に入りました', break_end: '休憩から戻りました' }[kind]}（${L.jstHM(Date.now())}）`),
-    saveDay: (userId, date, payload, reason) => admin
+    saveDay: (userId, date, payload, reason, mode) => mode === 'admin'
       ? run(() => biz('PUT', `/api/admin/days/${userId}/${date}`, payload), '勤務を保存しました')
-      : run(() => biz('POST', '/api/requests', { type: 'fix', date, payload, reason }), '修正を申請しました'),
+      : mode === 'self'
+        ? run(() => biz('PUT', `/api/days/${date}`, { ...payload, reason }), '勤務を直しました')
+        : run(() => biz('POST', '/api/requests', { type: 'fix', date, payload, reason }), '修正を申請しました'),
     deleteDay: (userId, date) => run(() => biz('PUT', `/api/admin/days/${userId}/${date}`, { in: null, out: null, breaks: [] }), 'この日の記録を消しました'),
     leave: (userId, f) => admin
       ? run(() => biz('POST', '/api/admin/leaves', { userId, ...f }), '休暇を登録しました')
@@ -112,21 +120,25 @@ function Timecards({ me, mobile, theme, onTheme, showToast }) {
   const allPending = Object.values(ctx.per).flatMap(p => p.requests.filter(r => r.status === 'pending'));
   const myPending = ctx.per[myId] ? ctx.per[myId].requests.filter(r => r.status === 'pending') : [];
   const alertCount = Object.values(alerts).reduce((n, list) => n + list.filter(a => a.level !== 'info').length, 0);
-  const tabs = [...TABS, ...(admin ? ADMIN_TABS : [])];
+  const tabs = admin ? ADMIN_TABS : TABS;
   const badge = { req: admin ? allPending.length : myPending.length, alerts: alertCount };
-  const viewP = ctx.per[viewUser] || ctx.per[myId];
+  const viewP = admin ? ctx.per[viewUser && ctx.per[viewUser] ? viewUser : (ctx.staff[0] || {}).id] : ctx.per[myId];
   const userName = id => (ctx.per[id] ? ctx.per[id].user.name : '（削除された社員）');
-  const picker = admin && ['sheet', 'leave'].includes(tab) && (
+  const picker = admin && viewP && ['sheet', 'leave'].includes(tab) && (
     <select className="bz-select bz-user-pick" aria-label="社員" value={viewP.user.id} onChange={e => setViewUser(e.target.value)}>
-      {ctx.users.map(u => <option key={u.id} value={u.id}>{u.name}{u.id === myId ? '（自分）' : ''}</option>)}
+      {ctx.staff.map(u => <option key={u.id} value={u.id}>{u.name}</option>)}
     </select>
+  );
+  const noStaff = admin && !viewP && ['sheet', 'leave'].includes(tab) && (
+    <div className="card bz-empty">まだ社員がいません。「社員」タブで社員を追加して、招待コードを渡してください。</div>
   );
   const common = { ctx, me, myId, admin, now, alerts, act, setDialog, userName, mobile, showToast };
   const body = (
     <>
-      {tab === 'home' && <HomeTab {...common} p={ctx.per[myId]} pending={badge.req} goto={setTab} />}
-      {tab === 'sheet' && <SheetTab {...common} p={viewP} picker={picker} />}
-      {tab === 'leave' && <LeaveTab {...common} p={viewP} picker={picker} />}
+      {!admin && tab === 'home' && <HomeTab {...common} p={ctx.per[myId]} pending={badge.req} goto={setTab} />}
+      {noStaff}
+      {tab === 'sheet' && viewP && <SheetTab {...common} p={viewP} picker={picker} />}
+      {tab === 'leave' && viewP && <LeaveTab {...common} p={viewP} picker={picker} />}
       {tab === 'req' && <ReqTab {...common} />}
       {admin && tab === 'team' && <TeamTab {...common} open={id => { setViewUser(id); setTab('sheet'); }} />}
       {admin && tab === 'month' && <MonthTab {...common} open={id => { setViewUser(id); setTab('sheet'); }} />}
@@ -139,7 +151,6 @@ function Timecards({ me, mobile, theme, onTheme, showToast }) {
     <div className={mobile ? 'bz-mtabs' : 'td-tabs bz-tabs'} role="tablist" aria-label="勤怠の画面">
       {tabs.map(([k, label], i) => (
         <React.Fragment key={k}>
-          {admin && i === TABS.length && <span className="bz-tab-sep" aria-hidden="true">管理</span>}
           <button role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>
             {label}{badge[k] > 0 && <span className={'bz-badge' + (k === 'alerts' ? ' warn' : '')}>{badge[k]}</span>}
           </button>
@@ -189,10 +200,12 @@ function HomeTab({ ctx, p, now, alerts, act, pending, goto, myId, mobile }) {
   const events = [];
   if (st.day) {
     events.push(['出勤', st.day.in]);
-    for (const b of st.day.breaks || []) { events.push(['休憩', b.s]); if (b.e) events.push(['戻り', b.e]); }
+    for (const b of st.day.breaks || []) events.push(['休憩', b.s, b.e || 'now']);
     if (st.day.out) events.push(['退勤', st.day.out]);
   }
   const mine = alerts[myId] || [];
+  const openBreak = st.day && (st.day.breaks || []).find(b => !b.e);
+  const breakNow = openBreak ? Math.max(0, Math.floor((now - Date.parse(openBreak.s)) / 60000)) : 0;
   return (
     <div className={mobile ? 'bz-col' : 'bz-home'}>
       <section className={'card bz-punch s-' + st.state}>
@@ -203,18 +216,30 @@ function HomeTab({ ctx, p, now, alerts, act, pending, goto, myId, mobile }) {
         <div className="bz-clock" aria-live="polite">{String(d.getHours()).padStart(2, '0')}<span className="bz-colon">:</span>{String(d.getMinutes()).padStart(2, '0')}</div>
         {w && <div className="bz-worked">今日の労働 <b>{L.fmtHM(w.workMin)}</b>{w.breakMin > 0 && <> ・ 休憩 {L.fmtHM(w.breakMin)}</>}</div>}
         {todayLeaves.length > 0 && <div className="bz-worked">今日は {todayLeaves.map(L.leaveLabel).join('・')}</div>}
-        <div className="bz-punch-btns">
-          {st.state === 'off' && <button className="btn-sticker bz-big" disabled={busy} onClick={() => press('in')}>出勤</button>}
-          {st.state === 'done' && <button className="btn bz-big-ghost" disabled={busy} onClick={() => press('in')}>もう一度出勤</button>}
-          {st.state === 'work' && <><button className="btn bz-big-ghost" disabled={busy} onClick={() => press('break_start')}>休憩</button><button className="btn-sticker bz-big dark" disabled={busy} onClick={() => press('out')}>退勤</button></>}
-          {st.state === 'break' && <><button className="btn-sticker bz-big" disabled={busy} onClick={() => press('break_end')}>戻る</button><button className="btn bz-big-ghost" disabled={busy} onClick={() => press('out')}>退勤</button></>}
-        </div>
+        {(st.state === 'off' || st.state === 'done') && (
+          <div className="bz-punch-btns">
+            {st.state === 'off' && <button className="btn-sticker bz-big" disabled={busy} onClick={() => press('in')}>出勤</button>}
+            {st.state === 'done' && <button className="btn bz-big-ghost" disabled={busy} onClick={() => press('in')}>もう一度出勤</button>}
+          </div>
+        )}
+        {(st.state === 'work' || st.state === 'break') && (
+          <div className="bz-punch-stack">
+            <button className={'bz-break-toggle' + (st.state === 'break' ? ' on' : '')} disabled={busy} aria-pressed={st.state === 'break'}
+              onClick={() => press(st.state === 'break' ? 'break_end' : 'break_start')}>
+              {st.state === 'break'
+                ? <><span className="bz-bt-main">休憩おわり</span><span className="bz-bt-sub">休憩中 {L.fmtHM(breakNow)}</span></>
+                : <><span className="bz-bt-main">休憩する</span><span className="bz-bt-sub">何回でもOK・退勤時にまとめて休憩として入ります</span></>}
+            </button>
+            <button className="btn bz-out" disabled={busy} onClick={() => press('out')}>退勤</button>
+          </div>
+        )}
+        {st.day && (st.day.breaks || []).length > 0 && <div className="bz-break-sum">今日の休憩 <b>{(st.day.breaks || []).length}回</b>・合計 <b>{L.fmtHM(w ? w.breakMin : 0)}</b></div>}
         {events.length > 0 && (
           <ol className="bz-timeline">
-            {events.map(([k, t], i) => <li key={i}><span className="bz-tl-k">{k}</span><span className="bz-tl-t">{L.jstHM(t)}</span></li>)}
+            {events.map(([k, t, e], i) => <li key={i} className={k === '休憩' ? 'brk' : ''}><span className="bz-tl-k">{k}</span><span className="bz-tl-t">{L.jstHM(t)}{e ? `–${e === 'now' ? '' : L.jstHM(e)}` : ''}</span></li>)}
           </ol>
         )}
-        <div className="bz-punch-note">打刻はサーバーの時刻で記録します。押し間違えたら「勤務表」から修正を申請してください。</div>
+        <div className="bz-punch-note">打刻はサーバーの時刻で記録します。押し忘れ・押し間違いは「勤務表」の日付を押して直せます。</div>
       </section>
 
       <div className="bz-col">
@@ -255,12 +280,16 @@ function SheetTab({ ctx, p, now, admin, myId, act, setDialog, picker, mobile, us
   const today = L.jstDate(now);
   const pendingFix = new Set(p.requests.filter(r => r.type === 'fix' && r.status === 'pending').map(r => r.date));
   const canEdit = admin || p.user.id === myId;
+  const selfLimit = L.addDays(today, -35);
+  const modeFor = date => (admin ? 'admin' : ctx.settings.selfEdit && date >= selfLimit ? 'self' : 'request');
   const open = row => {
     if (!canEdit || row.date > today) return;
-    setDialog(<DayDialog date={row.date} day={row.day} who={p.user.name} admin={admin} pending={pendingFix.has(row.date)}
+    const mode = modeFor(row.date);
+    setDialog(<DayDialog date={row.date} day={row.day} who={p.user.name} mode={mode} pending={pendingFix.has(row.date)}
       onClose={() => setDialog(null)}
-      onSubmit={(payload, reason) => act.saveDay(p.user.id, row.date, payload, reason)}
-      onDelete={admin ? () => act.deleteDay(p.user.id, row.date) : null} />);
+      onSubmit={(payload, reason) => act.saveDay(p.user.id, row.date, payload, reason, mode)}
+      onDelete={admin ? () => act.deleteDay(p.user.id, row.date) : null}
+      loadHistory={admin && row.day ? () => biz('GET', `/api/admin/audit?user=${p.user.id}&date=${row.date}`).then(r => r.audit) : null} />);
   };
   const csv = () => downloadCsv(`勤務表_${p.user.name}_${ym}.csv`, [
     ['日付', '曜日', '区分', '出勤', '退勤', '休憩', '労働時間', '深夜', '休暇', 'メモ'],
@@ -302,6 +331,7 @@ function SheetTab({ ctx, p, now, admin, myId, act, setDialog, picker, mobile, us
               <span className="bz-mrow-t">
                 {r.day && r.day.in ? `${fmtT(r.day.in, r.date)}–${r.day.out ? fmtT(r.day.out, r.date) : (r.work && r.work.stale ? '打刻漏れ' : '勤務中')}` : r.leaves.length ? r.leaves.map(L.leaveLabel).join('・') : ''}
                 {r.work && r.work.breakShort && <span className="bz-flag">休憩不足</span>}
+                {r.day && r.day.manual && <span className="bz-flag info">手動</span>}
                 {pendingFix.has(r.date) && <span className="bz-flag info">申請中</span>}
               </span>
               <span className="bz-mrow-w">{r.work && r.work.workMin ? L.fmtHM(r.work.workMin) : ''}</span>
@@ -322,14 +352,14 @@ function SheetTab({ ctx, p, now, admin, myId, act, setDialog, picker, mobile, us
                   <td className="num">{r.work && r.work.workMin ? L.fmtHM(r.work.workMin) : ''}{r.work && r.work.legalHoliday && r.work.workMin > 0 && <span className="bz-flag info">休日</span>}</td>
                   <td className="num">{r.work && r.work.nightMin ? L.fmtHM(r.work.nightMin) : ''}</td>
                   <td className="bz-td-note">{r.leaves.map(l => <span key={l.id} className="bz-leave-chip">{L.leaveLabel(l)}</span>)}{r.day && r.day.note}</td>
-                  <td>{pendingFix.has(r.date) && <span className="bz-flag info">申請中</span>}</td>
+                  <td>{r.day && r.day.manual && <span className="bz-flag info" title={`${r.day.updatedBy === p.user.id ? '本人' : '管理者'}が直しました`}>手動</span>}{pendingFix.has(r.date) && <span className="bz-flag info">申請中</span>}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       )}
-      <div className="bz-muted">{canEdit ? (admin ? '行をクリックすると直接修正できます（変更は記録に残ります）。' : '行を押すと修正を申請できます。') : ''} フレックスタイム制（清算期間1か月）で計算しています。⁺¹ は翌日の時刻です。</div>
+      <div className="bz-muted">{canEdit ? (admin ? '行をクリックすると直接修正でき、本人が直した記録も確認できます。' : ctx.settings.selfEdit ? '行を押すと時刻を直せます（直近35日。それより前は修正の申請）。' : '行を押すと修正を申請できます。') : ''} フレックスタイム制（清算期間1か月）で計算しています。⁺¹ は翌日の時刻です。</div>
     </div>
   );
 }

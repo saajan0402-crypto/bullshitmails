@@ -26,7 +26,8 @@ export const DEFAULT_SETTINGS = {
   specialClause: false,        // 36協定の特別条項あり
   agreementStartMonth: 4,      // 36協定の起算月
   fiscalStartMonth: 4,         // 決算期の始まり（案件の年度集計）
-  intervalHours: 11            // 勤務間インターバル（努力義務）の目安
+  intervalHours: 11,           // 勤務間インターバル（努力義務）の目安
+  selfEdit: true               // 社員が自分で出退勤・休憩を直せる（変更は記録に残る）
 };
 export const withDefaults = s => ({ ...DEFAULT_SETTINGS, ...(s || {}) });
 

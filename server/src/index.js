@@ -39,16 +39,43 @@ const userOut = (u, full) => {
   const base = { id: u.id, name: u.name, role: u.role, active: !!u.active };
   return full ? { ...base, email: u.email, hireDate: u.hire_date, weeklyDays: u.weekly_days, weeklyHours: u.weekly_hours, dailyHours: u.daily_hours } : base;
 };
-const dayOut = r => ({ userId: r.user_id, date: r.date, in: r.clock_in, out: r.clock_out, breaks: JSON.parse(r.breaks || '[]'), note: r.note, updatedBy: r.updated_by, updatedAt: r.updated_at });
+const dayOut = r => ({ userId: r.user_id, date: r.date, in: r.clock_in, out: r.clock_out, breaks: JSON.parse(r.breaks || '[]'), note: r.note, updatedBy: r.updated_by, updatedAt: r.updated_at, manual: !!r.manual });
 const leaveOut = r => ({ id: r.id, userId: r.user_id, date: r.date, kind: r.kind, unit: r.unit, hours: r.hours, requestId: r.request_id });
 const grantOut = r => ({ id: r.id, userId: r.user_id, date: r.grant_date, days: r.days, source: r.source, note: r.note, deleted: !!r.deleted });
 const reqOut = r => ({ id: r.id, userId: r.user_id, type: r.type, date: r.date, payload: JSON.parse(r.payload || '{}'), reason: r.reason, status: r.status, decidedBy: r.decided_by, decidedAt: r.decided_at, comment: r.comment, createdAt: r.created_at });
+const entryOut = r => ({ id: r.id, date: r.date, kind: r.kind, item: r.item, amount: r.amount, createdBy: r.created_by, createdAt: r.created_at });
+async function projWithEntries(db, id) {
+  const r = await one(db, 'SELECT * FROM projects WHERE id = ?', id);
+  const ents = await all(db, 'SELECT * FROM project_entries WHERE project_id = ? AND deleted = 0 ORDER BY date, created_at', id);
+  return { ...projOut(r), entries: ents.map(entryOut) };
+}
+function validEntry(b) {
+  if (!DATE.test(b.date || '')) fail(400, '日付が正しくありません');
+  const amount = Math.round(Number(String(b.amount ?? '').replace(/[^\d.-]/g, '')));
+  if (!Number.isFinite(amount) || amount === 0 || Math.abs(amount) > 1e11) fail(400, '金額を入れてください');
+  const item = String(b.item || '').trim().slice(0, 120);
+  if (!item) fail(400, '品目（何に使ったか）を入れてください');
+  return { date: b.date, kind: b.kind === 'revenue' ? 'revenue' : 'cost', item, amount };
+}
 const projOut = r => ({ ...JSON.parse(r.data), id: r.id, rev: r.rev, createdBy: r.created_by, createdAt: r.created_at, updatedBy: r.updated_by, updatedAt: r.updated_at });
 
 // ---------- DB ----------
 const all = async (db, sql, ...p) => (await db.prepare(sql).bind(...p).all()).results || [];
 const one = (db, sql, ...p) => db.prepare(sql).bind(...p).first();
 const run = (db, sql, ...p) => db.prepare(sql).bind(...p).run();
+
+// 既存のデータベースに後から足した列・表（何度呼んでも安全。Worker の起動ごとに1回）
+let migrated = false;
+async function migrate(db) {
+  if (migrated) return;
+  const cols = await all(db, 'PRAGMA table_info(days)');
+  if (cols.length && !cols.some(c => c.name === 'manual')) await run(db, 'ALTER TABLE days ADD COLUMN manual INTEGER NOT NULL DEFAULT 0');
+  await db.batch([
+    db.prepare(`CREATE TABLE IF NOT EXISTS project_entries (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, date TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'cost', item TEXT NOT NULL DEFAULT '', amount INTEGER NOT NULL DEFAULT 0, created_by TEXT, created_at TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0)`),
+    db.prepare('CREATE INDEX IF NOT EXISTS project_entries_project ON project_entries(project_id, date)')
+  ]);
+  migrated = true;
+}
 
 async function getSettings(db) {
   const rows = await all(db, 'SELECT k, v FROM settings');
@@ -84,7 +111,7 @@ async function ensureAutoGrants(db, users) {
   const today = jstDate();
   const stmts = [];
   for (const u of users) {
-    if (!u.hire_date || !u.active) continue;
+    if (!u.hire_date || !u.active || u.role === 'admin') continue; // 管理者（経営者）は勤怠・有給の対象外
     for (const g of autoGrants(u.hire_date, u.weekly_days, u.weekly_hours, today)) {
       stmts.push(db.prepare("INSERT OR IGNORE INTO grants (id, user_id, grant_date, days, source, note, created_at) VALUES (?, ?, ?, ?, 'auto', '法定の自動付与', ?)").bind(uid(), u.id, g.date, g.days, nowIso()));
     }
@@ -149,15 +176,17 @@ function validDayPayload(date, p) {
     if (cin && Date.parse(b.s) < Date.parse(cin)) fail(400, '休憩が出勤より前になっています');
     if (cout && b.e && Date.parse(b.e) > Date.parse(cout)) fail(400, '休憩が退勤より後になっています');
   }
-  return { in: cin, out: cout, breaks: breaks.map(b => ({ s: b.s, e: b.e || null })), note: String(p.note || '').slice(0, 200) };
+  const open = breaks.filter(b => !b.e);
+  if (open.length > 1 || (open.length && cout)) fail(400, '終わりが空いている休憩は、勤務中の最後の1つだけにしてください');
+  return { in: cin, out: cout, breaks: breaks.map(b => ({ s: b.s, e: b.e || null })).sort((a, b) => a.s.localeCompare(b.s)), note: String(p.note || '').slice(0, 200) };
 }
 async function writeDay(db, actor, userId, date, d, action, extra) {
   const before = await one(db, 'SELECT * FROM days WHERE user_id = ? AND date = ?', userId, date);
   if (!d.in) {
     await run(db, 'DELETE FROM days WHERE user_id = ? AND date = ?', userId, date);
   } else {
-    await run(db, `INSERT INTO days (user_id, date, clock_in, clock_out, breaks, note, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(user_id, date) DO UPDATE SET clock_in = excluded.clock_in, clock_out = excluded.clock_out, breaks = excluded.breaks, note = excluded.note, updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
+    await run(db, `INSERT INTO days (user_id, date, clock_in, clock_out, breaks, note, updated_by, updated_at, manual) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)
+      ON CONFLICT(user_id, date) DO UPDATE SET clock_in = excluded.clock_in, clock_out = excluded.clock_out, breaks = excluded.breaks, note = excluded.note, updated_by = excluded.updated_by, updated_at = excluded.updated_at, manual = 1`,
       userId, date, d.in, d.out, JSON.stringify(d.breaks), d.note || '', actor.id, nowIso());
   }
   await audit(db, actor.id, userId, date, action, { before: before ? dayOut(before) : null, after: d.in ? d : null, ...extra });
@@ -224,6 +253,7 @@ async function handle(req, env) {
   const db = env.DB;
   const body = async () => { try { return await req.json(); } catch (e) { return {}; } };
   const q = k => url.searchParams.get(k);
+  await migrate(db);
 
   if (path === '/api/health') {
     const n = await one(db, 'SELECT COUNT(*) AS n FROM users');
@@ -350,6 +380,21 @@ async function handle(req, env) {
     return json({ request: reqOut(await one(db, 'SELECT * FROM requests WHERE id = ?', r.id)) });
   }
 
+  // 社員が自分の出退勤・休憩を直す（会社設定で許可しているとき。直近35日まで。変更は記録に残る）
+  if ((m = path.match(/^\/api\/days\/(\d{4}-\d{2}-\d{2})$/)) && method === 'PUT') {
+    if (!settings.selfEdit && !admin) fail(403, '自分での修正は許可されていません。修正を申請してください');
+    const date = m[1], today = jstDate();
+    if (date > today) fail(400, '未来の日は修正できません');
+    if (date < addDays(today, -35)) fail(400, '35日より前の日は修正を申請してください');
+    const b = await body();
+    const d = validDayPayload(date, { ...b, note: b.note });
+    const cur = await one(db, 'SELECT note FROM days WHERE user_id = ? AND date = ?', me.id, date);
+    if (b.note === undefined && cur) d.note = cur.note;
+    await writeDay(db, me, me.id, date, d, 'day.self', { reason: String(b.reason || '').slice(0, 200) });
+    const row = await one(db, 'SELECT * FROM days WHERE user_id = ? AND date = ?', me.id, date);
+    return json({ day: row ? dayOut(row) : null });
+  }
+
   // ----- 管理者 -----
   if ((m = path.match(/^\/api\/admin\/days\/([\w-]+)\/(\d{4}-\d{2}-\d{2})$/)) && method === 'PUT') {
     requireAdmin(me);
@@ -466,7 +511,8 @@ async function handle(req, env) {
       specialClause: v => !!v,
       agreementStartMonth: v => Math.max(1, Math.min(12, Math.round(Number(v) || 4))),
       fiscalStartMonth: v => Math.max(1, Math.min(12, Math.round(Number(v) || 4))),
-      intervalHours: v => Math.max(0, Math.min(24, Number(v) || 11))
+      intervalHours: v => Math.max(0, Math.min(24, Number(v) || 0)),
+      selfEdit: v => !!v
     };
     const stmts = [];
     for (const [k, fn] of Object.entries(allowed)) if (k in b) stmts.push(db.prepare('INSERT OR REPLACE INTO settings (k, v) VALUES (?, ?)').bind(k, JSON.stringify(fn(b[k]))));
@@ -476,17 +522,22 @@ async function handle(req, env) {
   }
   if (path === '/api/admin/audit' && method === 'GET') {
     requireAdmin(me);
-    const user = q('user');
-    const rows = user
-      ? await all(db, 'SELECT * FROM audit WHERE target_user = ? ORDER BY id DESC LIMIT 300', user)
-      : await all(db, 'SELECT * FROM audit ORDER BY id DESC LIMIT 300');
+    const user = q('user'), date = q('date');
+    const rows = user && date
+      ? await all(db, 'SELECT * FROM audit WHERE target_user = ? AND date = ? ORDER BY id DESC LIMIT 100', user, date)
+      : user
+        ? await all(db, 'SELECT * FROM audit WHERE target_user = ? ORDER BY id DESC LIMIT 300', user)
+        : await all(db, 'SELECT * FROM audit ORDER BY id DESC LIMIT 300');
     return json({ audit: rows.map(r => ({ id: r.id, actorId: r.actor_id, targetUser: r.target_user, date: r.date, action: r.action, detail: JSON.parse(r.detail || '{}'), at: r.at })) });
   }
 
   // ----- 案件（全員が見て編集できる。削除は作成者か管理者） -----
   if (path === '/api/projects' && method === 'GET') {
     const rows = await all(db, 'SELECT * FROM projects WHERE deleted = 0 ORDER BY updated_at DESC');
-    return json({ projects: rows.map(projOut), settings: { fiscalStartMonth: settings.fiscalStartMonth } });
+    const ents = await all(db, 'SELECT * FROM project_entries WHERE deleted = 0 ORDER BY date, created_at');
+    const by = {};
+    for (const e of ents) (by[e.project_id] = by[e.project_id] || []).push(entryOut(e));
+    return json({ projects: rows.map(r => ({ ...projOut(r), entries: by[r.id] || [] })), settings: { fiscalStartMonth: settings.fiscalStartMonth } });
   }
   if ((m = path.match(/^\/api\/projects\/([\w-]+)$/)) && method === 'PUT') {
     const b = await body();
@@ -497,11 +548,29 @@ async function handle(req, env) {
       await run(db, 'INSERT INTO projects (id, data, rev, created_by, created_at, updated_by, updated_at) VALUES (?, ?, 1, ?, ?, ?, ?)', m[1], JSON.stringify(data), me.id, now, me.id, now);
     } else {
       if (cur.deleted) fail(410, 'この案件は削除されています');
-      if (Number(b.rev) !== cur.rev) return json({ error: 'ほかの人が先に更新しました。最新の内容を読み込み直してください', project: projOut(cur) }, 409);
+      if (Number(b.rev) !== cur.rev) return json({ error: 'ほかの人が先に更新しました。最新の内容を読み込み直してください', project: await projWithEntries(db, cur.id) }, 409);
       const r = await run(db, 'UPDATE projects SET data = ?, rev = rev + 1, updated_by = ?, updated_at = ? WHERE id = ? AND rev = ?', JSON.stringify(data), me.id, now, cur.id, cur.rev);
-      if (!r.meta || r.meta.changes !== 1) return json({ error: 'ほかの人が先に更新しました', project: projOut(await one(db, 'SELECT * FROM projects WHERE id = ?', cur.id)) }, 409);
+      if (!r.meta || r.meta.changes !== 1) return json({ error: 'ほかの人が先に更新しました', project: await projWithEntries(db, cur.id) }, 409);
     }
-    return json({ project: projOut(await one(db, 'SELECT * FROM projects WHERE id = ?', m[1])) });
+    return json({ project: await projWithEntries(db, m[1]) });
+  }
+  // 細かな原価・売上のメモ（案件ごと。だれでも追加、削除は書いた人か管理者）
+  if ((m = path.match(/^\/api\/projects\/([\w-]+)\/entries$/)) && method === 'POST') {
+    const p = await one(db, 'SELECT id FROM projects WHERE id = ? AND deleted = 0', m[1]);
+    if (!p) fail(404, '案件が見つかりません');
+    const e = validEntry(await body());
+    const id = uid();
+    await run(db, 'INSERT INTO project_entries (id, project_id, date, kind, item, amount, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', id, p.id, e.date, e.kind, e.item, e.amount, me.id, nowIso());
+    return json({ entry: entryOut(await one(db, 'SELECT * FROM project_entries WHERE id = ?', id)) });
+  }
+  if ((m = path.match(/^\/api\/projects\/([\w-]+)\/entries\/([\w-]+)$/)) && (method === 'DELETE' || method === 'PUT')) {
+    const e = await one(db, 'SELECT * FROM project_entries WHERE id = ? AND project_id = ? AND deleted = 0', m[2], m[1]);
+    if (!e) fail(404, 'メモが見つかりません');
+    if (e.created_by !== me.id && !admin) fail(403, '変更できるのは書いた人か管理者だけです');
+    if (method === 'DELETE') { await run(db, 'UPDATE project_entries SET deleted = 1 WHERE id = ?', e.id); return json({ ok: true }); }
+    const v = validEntry(await body());
+    await run(db, 'UPDATE project_entries SET date = ?, kind = ?, item = ?, amount = ? WHERE id = ?', v.date, v.kind, v.item, v.amount, e.id);
+    return json({ entry: entryOut(await one(db, 'SELECT * FROM project_entries WHERE id = ?', e.id)) });
   }
   if ((m = path.match(/^\/api\/projects\/([\w-]+)$/)) && method === 'DELETE') {
     const cur = await one(db, 'SELECT * FROM projects WHERE id = ?', m[1]);

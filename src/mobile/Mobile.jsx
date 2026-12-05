@@ -508,13 +508,15 @@ export function FolderDrawer({ open, onClose, view, accounts, mailboxes, rules, 
 }
 
 // ---------- アカウントがまだない ----------
-export function MobileWelcome({ onAdd, onImport }) {
+export function MobileWelcome({ onAdd, onImport, onMode }) {
   return (
     <div className="m-screen m-welcome">
       <div className="m-logo big"><span className="m-logo-app">BullShit<b>Jobs</b></span><span className="m-logo-word">Bull<span className="hl">Shit</span>Mails</span></div>
       <p>PC版で書き出した設定ファイルを読み込むと、アカウントと振り分けルールをそのまま引き継げます。</p>
       <button className="btn-sticker m-big-btn" onClick={onImport}>PC版の設定ファイルを読み込む</button>
       <button className="btn m-big-btn" onClick={onAdd}>＋ アカウントを追加</button>
+      <p className="m-welcome-alt">勤怠・案件だけ使う場合は、メールの設定はいりません。下の「勤怠」「案件」から始めてください。</p>
+      <div className="m-welcome-links"><button className="linkish" onClick={() => onMode('timecards')}>勤怠を開く</button><button className="linkish" onClick={() => onMode('projects')}>案件を開く</button></div>
     </div>
   );
 }

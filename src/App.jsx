@@ -109,8 +109,7 @@ export default function App() {
       setRules(d.rules);
       setSettings(d.settings);
       setStatuses(Object.fromEntries(d.statuses.map(s => [s.accountId, s])));
-      // メールを使わない人（勤怠・案件だけの社員など）もいるので、メール画面のときだけ自動で開く
-      if (d.accounts.length === 0 && mode === 'mail') setAccountDialog({});
+      // メールを使わない人（勤怠・案件だけの社員など）もいるので、アカウント追加は自動では開かない（ようこそ画面のボタンから）
     });
     api.updateState().then(setUpdate).catch(() => {});
     api.gcal.status().then(setGcalStatus).catch(() => {});
@@ -570,7 +569,7 @@ export default function App() {
         ) : mode === 'projects' ? (
           <ProjectsView mobile theme={theme} onTheme={onTheme} showToast={showToast} />
         ) : accounts.length === 0 ? (
-          <MobileWelcome onAdd={() => setAccountDialog({})} onImport={openImport} />
+          <MobileWelcome onAdd={() => setAccountDialog({})} onImport={openImport} onMode={setMode} />
         ) : selected ? (
           <MobileReader
             message={selected} detail={detail} error={detailError} account={accountsById[selected.accountId]} settings={settings}
@@ -646,8 +645,10 @@ export default function App() {
       ) : accounts.length === 0 ? (
         <div className="welcome">
           <div className="big">Bull<span className="hl">Shit</span>Mails</div>
-          <p>まずはメールアカウントを追加しましょう。<br />Gmail はアプリパスワード、ドメインメールはいつものパスワードで登録できます。</p>
+          <p>メールを使うときは、アカウントを追加しましょう。<br />Gmail はアプリパスワード、ドメインメールはいつものパスワードで登録できます。</p>
           <button className="btn-sticker" onClick={() => setAccountDialog({})}>＋ アカウントを追加</button>
+          <p className="welcome-alt">勤怠・案件だけ使う場合は、メールの設定はいりません。<br />
+            <button className="linkish" onClick={() => setMode('timecards')}>勤怠を開く</button>　<button className="linkish" onClick={() => setMode('projects')}>案件を開く</button></p>
         </div>
       ) : (
         <div className="main">

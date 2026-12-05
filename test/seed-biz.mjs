@@ -75,15 +75,22 @@ await api('POST', '/api/requests', { type: 'leave', date: addDays(today, 10), pa
 // 案件（2026年度：2026-04〜2027-03）
 const P = (id, d, tok = A) => api('PUT', `/api/projects/${id}`, d, tok);
 const months = (from, n, rev, cost) => Array.from({ length: n }, (_, i) => ({ ym: addYm(from, i), revenue: rev, cost }));
-await P('p-web', { name: 'A社 コーポレートサイト制作', client: '株式会社A', ownerId: yamada.id, category: '制作', status: 'active', months: months('2026-10', 4, 1200000, 520000) });
-await P('p-hoshu', { name: 'B社 保守運用', client: 'B商事', ownerId: sato.id, category: '保守', status: 'active', months: months('2026-04', 12, 300000, 90000) });
-await P('p-app', { name: 'C社 予約アプリ開発', client: 'C株式会社', ownerId: yamada.id, category: '制作', status: 'won', months: [{ ym: '2027-01', revenue: 2500000, cost: 1300000 }, { ym: '2027-02', revenue: 2500000, cost: 1200000 }, { ym: '2027-03', revenue: 1800000, cost: 900000 }] });
-await P('p-lp', { name: 'D社 LP制作', client: 'Dフーズ', ownerId: sato.id, category: '制作', status: 'done', months: [{ ym: '2026-06', revenue: 800000, cost: 450000 }, { ym: '2026-07', revenue: 400000, cost: 380000 }] });
-await P('p-ec', { name: 'E社 ECリニューアル', client: 'E-STORE', ownerId: setup.user.id, category: '制作', status: 'lead', probability: 70, months: months('2027-01', 3, 1500000, 700000) }, Y);
-await P('p-consul', { name: 'F社 DXコンサル', client: 'F工業', ownerId: setup.user.id, category: 'コンサル', status: 'lead', probability: 30, months: months('2026-12', 4, 600000, 100000) });
-await P('p-video', { name: 'G社 採用動画', client: 'G不動産', ownerId: sato.id, category: '制作', status: 'lost', months: [{ ym: '2026-11', revenue: 900000, cost: 500000 }] });
-await P('p-sns', { name: 'H社 SNS運用代行', client: 'Hビューティー', ownerId: yamada.id, category: '運用', status: 'lead', probability: 50, months: months('2027-02', 2, 250000, 60000) });
+await P('p-web', { name: 'A社 コーポレートサイト制作', client: '株式会社A', ownerId: yamada.id, category: '制作案件', status: 'active', months: months('2026-10', 4, 1200000, 520000) });
+await P('p-hoshu', { name: 'B社 保守運用', client: 'B商事', ownerId: sato.id, category: '制作案件', status: 'active', months: months('2026-04', 12, 300000, 90000) });
+await P('p-app', { name: 'C社 予約アプリ開発', client: 'C株式会社', ownerId: yamada.id, category: '制作案件', status: 'won', months: [{ ym: '2027-01', revenue: 2500000, cost: 1300000 }, { ym: '2027-02', revenue: 2500000, cost: 1200000 }, { ym: '2027-03', revenue: 1800000, cost: 900000 }] });
+await P('p-lp', { name: 'D社 LP制作', client: 'Dフーズ', ownerId: sato.id, category: '制作案件', status: 'done', months: [{ ym: '2026-06', revenue: 800000, cost: 450000 }, { ym: '2026-07', revenue: 400000, cost: 380000 }] });
+await P('p-ec', { name: 'E社 ECリニューアル', client: 'E-STORE', ownerId: setup.user.id, category: '制作案件', status: 'lead', probability: 70, months: months('2027-01', 3, 1500000, 700000) }, Y);
+await P('p-consul', { name: 'F社 DXコンサル', client: 'F工業', ownerId: setup.user.id, category: '広告事業', status: 'lead', probability: 30, months: months('2026-12', 4, 600000, 100000) });
+await P('p-video', { name: 'G社 採用動画', client: 'G不動産', ownerId: sato.id, category: '広告事業', status: 'lost', months: [{ ym: '2026-11', revenue: 900000, cost: 500000 }] });
+await P('p-sns', { name: 'H社 SNS運用代行', client: 'Hビューティー', ownerId: yamada.id, category: '広告事業', status: 'lead', probability: 50, months: months('2027-02', 2, 250000, 60000) });
 
+await P('p-anoma', { name: 'Anomasala', client: '自社', ownerId: setup.user.id, category: '自社事業', status: 'active', months: [{ ym: '2026-10', revenue: 180000, cost: 0 }, { ym: '2026-11', revenue: 240000, cost: 0 }] });
+const ent = (date, item, amount, kind = 'cost', tok = A) => api('POST', '/api/projects/p-anoma/entries', { date, item, amount, kind }, tok);
+for (const [d, it, a, k, tok] of [
+  ['2026-10-03', 'スパイス発注（クミン・コリアンダー）', 18400], ['2026-10-11', '撮影用の食材（鶏もも・玉ねぎ）', 3260, 'cost', Y], ['2026-10-25', '撮影用の食材', 2890, 'cost', Y],
+  ['2026-11-02', 'スパイス発注（ガラムマサラ）', 22100], ['2026-11-08', '撮影用の食材（ラム肉）', 6480, 'cost', Y], ['2026-11-15', '撮影小道具（器）', 4200, 'cost', Y], ['2026-11-22', 'イベント出店 売上', 38000, 'revenue'],
+  ['2026-12-01', 'スパイス発注（カルダモン）', 15800], ['2026-12-03', '撮影用の食材（えび・ココナッツミルク）', 4120, 'cost', Y]
+]) await ent(d, it, a, k, tok);
 writeConf(adminDir, A, setup.user);
 if (memberDir) writeConf(memberDir, Y, yamada);
 console.log(JSON.stringify({ ok: true, days: jobs.length }));

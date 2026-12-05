@@ -49,6 +49,7 @@ CREATE TABLE IF NOT EXISTS days (
   note TEXT NOT NULL DEFAULT '',
   updated_by TEXT,
   updated_at TEXT,
+  manual INTEGER NOT NULL DEFAULT 0,           -- 手で直した日（本人・管理者）
   PRIMARY KEY (user_id, date)
 );
 
@@ -117,3 +118,17 @@ CREATE TABLE IF NOT EXISTS projects (
   updated_at TEXT NOT NULL,
   deleted INTEGER NOT NULL DEFAULT 0
 );
+
+-- 案件ごとの細かな原価・売上のメモ（食材・スパイスの仕入れなど）。月別の損益に足し込む
+CREATE TABLE IF NOT EXISTS project_entries (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  date TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'cost',           -- cost / revenue
+  item TEXT NOT NULL DEFAULT '',
+  amount INTEGER NOT NULL DEFAULT 0,
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  deleted INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS project_entries_project ON project_entries(project_id, date);

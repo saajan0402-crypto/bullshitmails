@@ -22,7 +22,7 @@ export function AlertList({ list, who }) {
 // ---------- 全員の今日 ----------
 export function TeamTab({ ctx, now, alerts, open, mobile }) {
   const today = L.jstDate(now);
-  const rows = ctx.users.map(u => {
+  const rows = ctx.staff.map(u => {
     const p = ctx.per[u.id];
     const open_ = p.days.find(d => d.in && !d.out && now - Date.parse(d.in) < L.STALE_MS);
     const t = p.days.find(d => d.date === today && d.in);
@@ -36,6 +36,7 @@ export function TeamTab({ ctx, now, alerts, open, mobile }) {
     return { u, st, text, w, danger: a.filter(x => x.level === 'danger').length, warn: a.filter(x => x.level === 'warn').length };
   });
   const count = k => rows.filter(r => r.st === k).length;
+  if (rows.length === 0) return <div className="card bz-empty">まだ社員がいません。「社員」タブで社員を追加して、招待コードを渡してください。</div>;
   return (
     <div className="bz-col">
       <div className="bz-stats wide card bz-panel">
@@ -60,7 +61,7 @@ export function TeamTab({ ctx, now, alerts, open, mobile }) {
 export function MonthTab({ ctx, now, open, mobile }) {
   const [ym, setYm] = useState(L.jstDate(now).slice(0, 7));
   const today = L.jstDate(now);
-  const rows = ctx.users.map(u => {
+  const rows = ctx.staff.map(u => {
     const p = ctx.per[u.id];
     const s = L.monthSummary({ user: u, days: p.days, leaves: p.leaves, settings: ctx.settings, ym, now });
     const ledger = L.leaveLedger({ grants: p.grants, leaves: p.leaves, dailyHours: u.dailyHours || ctx.settings.stdHoursPerDay, today });
@@ -108,7 +109,7 @@ export function MonthTab({ ctx, now, open, mobile }) {
 // ---------- アラート ----------
 export function AlertsTab({ ctx, alerts, open }) {
   const [showInfo, setShowInfo] = useState(false);
-  const groups = ctx.users.map(u => ({ u, list: (alerts[u.id] || []).filter(a => showInfo || a.level !== 'info') })).filter(g => g.list.length);
+  const groups = ctx.staff.map(u => ({ u, list: (alerts[u.id] || []).filter(a => showInfo || a.level !== 'info') })).filter(g => g.list.length);
   return (
     <div className="bz-col">
       <div className="bz-toolbar">
@@ -160,7 +161,7 @@ export function MembersTab({ ctx, myId, setDialog, showToast, act }) {
             <span className="bz-avatar">{u.name.slice(0, 1)}</span>
             <div className="bz-member-main">
               <b>{u.name}{u.role === 'admin' && <span className="tag-sticker">ADMIN</span>}{!u.active && <span className="bz-flag">無効</span>}{u.id === myId && <small>（自分）</small>}</b>
-              <small>入社 {u.hireDate ? u.hireDate.replace(/-/g, '/') : '未登録'} ・ 週{u.weeklyDays}日/{u.weeklyHours}時間{u.dailyHours ? ` ・ 1日${u.dailyHours}時間` : ''}{u.email ? ` ・ ${u.email}` : ''}</small>
+              <small>{u.role === 'admin' ? '管理者（勤怠・有給の対象外）' : `入社 ${u.hireDate ? u.hireDate.replace(/-/g, '/') : '未登録'} ・ 週${u.weeklyDays}日/${u.weeklyHours}時間${u.dailyHours ? ` ・ 1日${u.dailyHours}時間` : ''}`}{u.email ? ` ・ ${u.email}` : ''}</small>
             </div>
             <div className="bz-mem-btns">
               {u.active && <button className="btn" onClick={() => invite(u)}>招待コード</button>}
@@ -217,6 +218,7 @@ export function CompanyTab({ ctx, showToast, onSaved }) {
         </div>
         <div className="field"><label>所定労働日</label>
           <div className="chips">{DOW.map((d, i) => <button key={i} className={'chip' + (s.workDows.includes(i) ? ' on' : '')} onClick={() => set('workDows', s.workDows.includes(i) ? s.workDows.filter(x => x !== i) : [...s.workDows, i].sort())}>{d}</button>)}</div></div>
+        <label className="bz-check"><input type="checkbox" checked={s.selfEdit} onChange={e => set('selfEdit', e.target.checked)} />社員が自分で出退勤・休憩の時刻を直せる<small>（直近35日まで。直した日は勤務表に「手動」と出て、変更の記録が残ります。オフにすると修正は申請→承認になります）</small></label>
         <label className="bz-check"><input type="checkbox" checked={s.useJpHolidays} onChange={e => set('useJpHolidays', e.target.checked)} />祝日を休みにする<small>（次の祝日：{jp.slice(0, 4).map(([d, n]) => `${+d.slice(5, 7)}/${+d.slice(8)} ${n}`).join('、')}）</small></label>
         <div className="field"><label>会社の休日（年末年始・夏季休業など）</label>
           <div className="chips">

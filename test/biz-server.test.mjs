@@ -140,6 +140,52 @@ await t('案件：全員が見て編集・先祖返りは409・削除は作成�
   const list = await api('GET', '/api/projects', null, C);
   assert.deepEqual(list.data.projects.map(x => x.id), ['p3']);
 });
+await t('管理者（経営者）には有給を自動で付与しない', async () => {
+  const me = await api('GET', '/api/me', null, A);
+  await api('PUT', `/api/admin/users/${me.data.user.id}`, { name: '社長', hireDate: '2015-04-01', role: 'admin' }, A);
+  const r = await api('GET', `/api/overview?user=all`, null, A);
+  assert.equal(r.data.grants.filter(g => g.userId === me.data.user.id).length, 0);
+  assert.ok(r.data.grants.some(g => g.userId === Bid));
+});
+await t('社員は自分の出退勤・休憩を直せる（手動の印と記録が残る）', async () => {
+  const d = addDays(today, -4);
+  const r = await api('PUT', `/api/days/${d}`, { in: isoAt(d, '09:30'), out: isoAt(d, '18:45'), breaks: [{ s: isoAt(d, '11:00'), e: isoAt(d, '11:20') }, { s: isoAt(d, '15:00'), e: isoAt(d, '15:40') }], reason: '休憩ボタンを押し忘れ' }, C);
+  assert.equal(r.status, 200, JSON.stringify(r.data)); assert.equal(r.data.day.manual, true); assert.equal(r.data.day.breaks.length, 2);
+  const au = await api('GET', `/api/admin/audit?user=${Cid}&date=${d}`, null, A);
+  assert.equal(au.data.audit[0].action, 'day.self'); assert.equal(au.data.audit[0].detail.reason, '休憩ボタンを押し忘れ');
+  assert.equal((await api('PUT', `/api/days/${addDays(today, 1)}`, { in: isoAt(addDays(today, 1), '09:00') }, C)).status, 400);
+  assert.equal((await api('PUT', `/api/days/${addDays(today, -40)}`, { in: isoAt(addDays(today, -40), '09:00') }, C)).status, 400);
+  const open2 = await api('PUT', `/api/days/${d}`, { in: isoAt(d, '09:30'), out: isoAt(d, '18:45'), breaks: [{ s: isoAt(d, '11:00') }] }, C);
+  assert.equal(open2.status, 400); // 退勤済みなのに終わりのない休憩
+  // 勤務中の今日：休憩を押し忘れていた分を足しても勤務中のまま
+  await api('POST', '/api/punch', { kind: 'in' }, C);
+  const ov = await api('GET', '/api/overview', null, C);
+  const t0 = ov.data.days.find(x => x.date === today);
+  const fix = await api('PUT', `/api/days/${today}`, { in: t0.in, out: null, breaks: [{ s: t0.in, e: new Date(Date.parse(t0.in) + 60000).toISOString() }] }, C);
+  assert.equal(fix.status, 200, JSON.stringify(fix.data)); assert.equal(fix.data.day.out, null);
+  assert.equal((await api('POST', '/api/punch', { kind: 'break_start' }, C)).status, 200);
+  assert.equal((await api('POST', '/api/punch', { kind: 'out' }, C)).data.day.breaks.length, 2);
+  await api('PUT', '/api/admin/settings', { selfEdit: false }, A);
+  assert.equal((await api('PUT', `/api/days/${d}`, { in: isoAt(d, '09:00') }, C)).status, 403);
+  await api('PUT', '/api/admin/settings', { selfEdit: true }, A);
+});
+await t('案件の原価メモ：だれでも追加・一覧に入る・削除は書いた人か管理者', async () => {
+  await api('PUT', '/api/projects/anoma', { name: 'Anomasala', category: '自社事業', status: 'active' }, A);
+  const e1 = await api('POST', '/api/projects/anoma/entries', { date: today, item: '撮影用の食材', amount: '3,280' }, C);
+  assert.equal(e1.status, 200, JSON.stringify(e1.data)); assert.equal(e1.data.entry.amount, 3280); assert.equal(e1.data.entry.kind, 'cost');
+  await api('POST', '/api/projects/anoma/entries', { date: today, kind: 'revenue', item: 'スパイス販売', amount: 12000 }, A);
+  assert.equal((await api('POST', '/api/projects/anoma/entries', { date: today, item: '', amount: 100 }, C)).status, 400);
+  assert.equal((await api('POST', '/api/projects/anoma/entries', { date: today, item: 'x', amount: 0 }, C)).status, 400);
+  const list = await api('GET', '/api/projects', null, C);
+  const pj = list.data.projects.find(x => x.id === 'anoma');
+  assert.equal(pj.entries.length, 2); assert.equal(pj.category, '自社事業');
+  const other = pj.entries.find(x => x.kind === 'revenue');
+  assert.equal((await api('DELETE', `/api/projects/anoma/entries/${other.id}`, null, C)).status, 403);
+  assert.equal((await api('PUT', `/api/projects/anoma/entries/${e1.data.entry.id}`, { date: today, item: '撮影用の食材（鶏肉）', amount: 3500 }, C)).data.entry.amount, 3500);
+  assert.equal((await api('DELETE', `/api/projects/anoma/entries/${e1.data.entry.id}`, null, C)).status, 200);
+  const up = await api('PUT', '/api/projects/anoma', { ...pj, note: 'メモ' }, A);
+  assert.equal(up.data.project.entries.length, 1); // 案件を保存してもメモは消えない
+});
 await t('設定の保存・おかしな値は断る', async () => {
   const r = await api('PUT', '/api/admin/settings', { specialClause: true, legalHolidayDow: 6, holidays: [{ date: '2026-12-29', name: '年末休業' }] }, A);
   assert.equal(r.data.settings.specialClause, true); assert.equal(r.data.settings.holidays.length, 1);

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useBack } from '../back.js';
 import { isoAt, jstHM, addDays, LEAVE_KINDS, LEAVE_UNITS, jstDate } from './labor.js';
 import { DOW } from './api.js';
@@ -20,15 +20,18 @@ export function Dialog({ title, sticker, sub, onClose, children, foot, wide, cla
 export const dateLabel = d => { const [, m, dd] = d.split('-'); return `${+m}/${+dd}（${DOW[new Date(d + 'T00:00:00Z').getUTCDay()]}）`; };
 
 // 時刻の入力 → ISO。出勤より前の時刻は「翌日」とみなす（深夜の退勤・休憩）
-function toIso(date, hm, baseIso) {
+function toIso(date, hm, baseIso, allowSame) {
   if (!hm) return null;
   let iso = isoAt(date, hm);
-  if (baseIso && Date.parse(iso) <= Date.parse(baseIso)) iso = isoAt(date, hm, 1);
+  if (baseIso && (allowSame ? Date.parse(iso) < Date.parse(baseIso) : Date.parse(iso) <= Date.parse(baseIso))) iso = isoAt(date, hm, 1);
   return iso;
 }
 
-/** 1日の出退勤を直す。社員は「修正申請」、管理者は直接保存 */
-export function DayDialog({ date, day, who, admin, pending, onClose, onSubmit, onDelete }) {
+const ACTION_LABEL = { 'day.self': '本人が修正', 'day.edit': '管理者が修正', 'day.fix': '申請を承認して修正', 'punch.in': '出勤', 'punch.out': '退勤', 'punch.break_start': '休憩', 'punch.break_end': '戻り' };
+
+/** 1日の出退勤を直す。mode：admin＝管理者が直接、self＝本人が直接（会社設定で許可）、request＝修正申請 */
+export function DayDialog({ date, day, who, mode, pending, onClose, onSubmit, onDelete, loadHistory }) {
+  const admin = mode === 'admin';
   const [inT, setIn] = useState(day && day.in ? jstHM(day.in) : '');
   const [outT, setOut] = useState(day && day.out ? jstHM(day.out) : '');
   const [breaks, setBreaks] = useState(((day && day.breaks) || []).map(b => ({ s: jstHM(b.s), e: b.e ? jstHM(b.e) : '' })));
@@ -36,45 +39,52 @@ export function DayDialog({ date, day, who, admin, pending, onClose, onSubmit, o
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  const [history, setHistory] = useState(null);
+  useEffect(() => { if (loadHistory) loadHistory().then(setHistory).catch(() => setHistory([])); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const inIso = inT ? isoAt(date, inT) : null;
   const outIso = toIso(date, outT, inIso);
   const outNext = outIso && jstDate(outIso) !== date;
+  // 休憩の始まりは出勤以降、終わりは始まり以降（同じ分は0分＝保存しない）
+  const toBreaks = () => breaks.filter(b => b.s).map(b => { const s = toIso(date, b.s, inIso, true); return { s, e: b.e ? toIso(date, b.e, s, true) : null }; })
+    .filter(b => !b.e || Date.parse(b.e) > Date.parse(b.s));
+  const breakMin = toBreaks().reduce((n, b) => n + (b.e ? Math.max(0, (Date.parse(b.e) - Date.parse(b.s)) / 60000) : 0), 0);
 
   const submit = async () => {
     setErr('');
     if (outT && !inT) { setErr('出勤の時刻を入れてください'); return; }
-    if (!admin && !reason.trim()) { setErr('修正の理由を入れてください'); return; }
-    const payload = {
-      in: inIso, out: outIso,
-      breaks: breaks.filter(b => b.s).map(b => { const s = toIso(date, b.s, inIso); return { s, e: b.e ? toIso(date, b.e, s) : null }; }),
-      note
-    };
+    if (mode === 'request' && !reason.trim()) { setErr('修正の理由を入れてください'); return; }
+    if (outT && breaks.some(b => b.s && !b.e)) { setErr('休憩の終わりの時刻を入れてください'); return; }
     setBusy(true);
-    try { await onSubmit(payload, reason.trim()); onClose(); } catch (e) { setErr(e.message); } finally { setBusy(false); }
+    try { await onSubmit({ in: inIso, out: outIso, breaks: toBreaks(), note }, reason.trim()); onClose(); } catch (e) { setErr(e.message); } finally { setBusy(false); }
   };
+  const title = { admin: '管理者の修正', self: '時刻を直す', request: '修正申請' }[mode];
+  const sub = admin ? `${who} さんの記録を直接書き換えます。変更は記録に残ります。`
+    : mode === 'self' ? '押し忘れた出退勤や休憩をここで直せます。直した日は勤務表に「手動」と出て、管理者にも記録が残ります。'
+      : '管理者が承認すると勤務表に反映されます。';
 
   return (
-    <Dialog title={`${dateLabel(date)} の勤務`} sticker={admin ? '管理者の修正' : '修正申請'} onClose={onClose}
-      sub={admin ? `${who} さんの記録を直接書き換えます。変更は記録に残ります。` : '管理者が承認すると勤務表に反映されます。'}
+    <Dialog title={`${dateLabel(date)} の勤務`} sticker={title} onClose={onClose} sub={sub}
       foot={<>
         {err && <span className="err">{err}</span>}
         {admin && day && onDelete && <button className="btn danger" disabled={busy} onClick={async () => { setBusy(true); try { await onDelete(); onClose(); } catch (e) { setErr(e.message); setBusy(false); } }}>この日の記録を消す</button>}
         <button className="btn-ghost" onClick={onClose}>やめる</button>
-        <button className="btn-sticker" disabled={busy} onClick={submit}>{busy ? '送っています…' : admin ? '保存' : '申請する'}</button>
+        <button className="btn-sticker" disabled={busy} onClick={submit}>{busy ? '送っています…' : mode === 'request' ? '申請する' : '保存'}</button>
       </>}>
       {pending && <div className="bz-note">この日はすでに修正申請が出ています（承認待ち）。</div>}
       <div className="grid2">
         <div className="field"><label htmlFor="dd-in">出勤</label><input id="dd-in" type="time" value={inT} onChange={e => setIn(e.target.value)} /></div>
-        <div className="field"><label htmlFor="dd-out">退勤{outNext && <b className="bz-next">翌日</b>}</label><input id="dd-out" type="time" value={outT} onChange={e => setOut(e.target.value)} /></div>
+        <div className="field"><label htmlFor="dd-out">退勤{outNext && <b className="bz-next">翌日</b>}</label><input id="dd-out" type="time" value={outT} onChange={e => setOut(e.target.value)} />
+          {!outT && inT && <span className="hint">空欄のままなら勤務中のままです</span>}</div>
       </div>
       <div className="section">
-        <div className="section-label">休憩<button className="linkish" onClick={() => setBreaks(b => [...b, { s: '12:00', e: '13:00' }])}>＋ 休憩を足す</button></div>
+        <div className="section-label"><span>休憩（{breaks.filter(b => b.s).length}回・合計 {Math.floor(breakMin / 60)}:{String(Math.round(breakMin % 60)).padStart(2, '0')}）</span><button className="linkish" onClick={() => setBreaks(b => [...b, { s: '', e: '' }])}>＋ 休憩を足す</button></div>
         {breaks.length === 0 && <div className="bz-muted">休憩の記録はありません</div>}
         {breaks.map((b, i) => (
           <div className="bz-break-row" key={i}>
             <input type="time" aria-label="休憩の始まり" value={b.s} onChange={e => setBreaks(x => x.map((y, j) => j === i ? { ...y, s: e.target.value } : y))} />
             <span>〜</span>
             <input type="time" aria-label="休憩の終わり" value={b.e} onChange={e => setBreaks(x => x.map((y, j) => j === i ? { ...y, e: e.target.value } : y))} />
+            {!b.e && b.s && !outT && <span className="bz-flag info">休憩中</span>}
             <button className="m-icon-btn sm" aria-label="この休憩を消す" onClick={() => setBreaks(x => x.filter((_, j) => j !== i))}>×</button>
           </div>
         ))}
@@ -82,7 +92,18 @@ export function DayDialog({ date, day, who, admin, pending, onClose, onSubmit, o
       </div>
       {admin
         ? <div className="field"><label htmlFor="dd-note">メモ</label><input id="dd-note" value={note} onChange={e => setNote(e.target.value)} placeholder="例：直行直帰・打刻忘れのため修正" /></div>
-        : <div className="field"><label htmlFor="dd-reason">修正の理由</label><input id="dd-reason" value={reason} onChange={e => setReason(e.target.value)} placeholder="例：退勤の打刻を忘れました" /></div>}
+        : <div className="field"><label htmlFor="dd-reason">{mode === 'self' ? '直した理由（任意）' : '修正の理由'}</label><input id="dd-reason" value={reason} onChange={e => setReason(e.target.value)} placeholder="例：休憩ボタンを押し忘れました" /></div>}
+      {admin && history && history.length > 0 && (
+        <div className="section">
+          <div className="section-label">この日の記録</div>
+          <ul className="bz-list bz-history">
+            {history.map(h => (
+              <li key={h.id}><span>{new Date(h.at).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
+                <span>{ACTION_LABEL[h.action] || h.action}{h.detail && h.detail.reason ? `（${h.detail.reason}）` : ''}</span></li>
+            ))}
+          </ul>
+        </div>
+      )}
     </Dialog>
   );
 }
@@ -163,7 +184,7 @@ export function MemberDialog({ member, onClose, onSubmit }) {
           <span className="hint">有給の自動付与（6か月後から毎年）に使います。</span></div>
         <div className="field"><label>役割</label>
           <div className="chips">{[['member', '社員'], ['admin', '管理者']].map(([k, v]) => <button key={k} className={'chip' + (f.role === k ? ' on' : '')} onClick={() => set('role', k)}>{v}</button>)}</div>
-          <span className="hint">管理者は全員の勤怠・承認・社員と会社の設定を扱えます。</span></div>
+          <span className="hint">管理者は社員の勤怠の確認・承認、社員と会社の設定を扱えます。管理者自身は打刻・有給の対象外です。</span></div>
         <div className="field"><label htmlFor="mb-wd">週の所定労働日数</label><input id="mb-wd" type="number" min="1" max="7" step="1" value={f.weeklyDays} onChange={e => set('weeklyDays', e.target.value)} /></div>
         <div className="field"><label htmlFor="mb-wh">週の所定労働時間</label><input id="mb-wh" type="number" min="1" max="60" step="0.5" value={f.weeklyHours} onChange={e => set('weeklyHours', e.target.value)} />
           <span className="hint">週30時間未満かつ週4日以下は、有給が比例付与になります。</span></div>
