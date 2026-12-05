@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import BulldogLoader from '../components/Loader.jsx';
+import { ChartLoader } from '../components/Loader.jsx';
 import { biz, yen, man, pct, downloadCsv } from './api.js';
 import { BizGate, BizShell } from './Timecards.jsx';
 import { Dialog, ConfirmDialog } from './BizDialogs.jsx';
@@ -74,7 +74,7 @@ function Projects({ me, mobile, theme, onTheme, showToast }) {
 
   if (!list) {
     return <BizShell mobile={mobile} mode="projects" theme={theme} onTheme={onTheme}>
-      <div className="bz-center">{err ? <div className="card bz-setup"><h2>読み込めませんでした</h2><p className="sub">{err}</p><div className="dialog-foot"><button className="btn-sticker" onClick={load}>もう一度</button></div></div> : <BulldogLoader label="案件を読み込み中…" />}</div>
+      <div className="bz-center">{err ? <div className="card bz-setup"><h2>読み込めませんでした</h2><p className="sub">{err}</p><div className="dialog-foot"><button className="btn-sticker" onClick={load}>もう一度</button></div></div> : <ChartLoader />}</div>
     </BizShell>;
   }
 

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { MobileHeader } from '../mobile/Mobile.jsx';
-import BulldogLoader from '../components/Loader.jsx';
+import { TimecardLoader, ChartLoader } from '../components/Loader.jsx';
 import { biz, useBizSession, downloadCsv, refreshSession } from './api.js';
 import BizSetup from './BizSetup.jsx';
 import * as L from './labor.js';
@@ -22,7 +22,7 @@ export function BizShell({ mobile, mode, theme, onTheme, children }) {
 export function BizGate({ mobile, mode, theme, onTheme, title, children }) {
   const s = useBizSession();
   const shell = c => <BizShell mobile={mobile} mode={mode} theme={theme} onTheme={onTheme}>{c}</BizShell>;
-  if (s.loading) return shell(<div className="bz-center"><BulldogLoader label="会社のサーバーにつないでいます…" /></div>);
+  if (s.loading) return shell(<div className="bz-center">{mode === 'projects' ? <ChartLoader label="会社のサーバーにつないでいます…" /> : <TimecardLoader label="会社のサーバーにつないでいます…" />}</div>);
   if (!s.me && s.error && !s.lost && s.status && s.status.connected) {
     return shell(<div className="bz-center"><div className="card bz-setup"><h2>会社のサーバーにつながりません</h2><p className="sub">{s.error}</p>
       <div className="dialog-foot"><button className="btn-sticker" onClick={refreshSession}>もう一度</button></div></div></div>);
@@ -113,7 +113,7 @@ function Timecards({ me, mobile, theme, onTheme, showToast }) {
 
   if (!ctx) {
     return <BizShell mobile={mobile} mode="timecards" theme={theme} onTheme={onTheme}>
-      <div className="bz-center">{err ? <div className="card bz-setup"><h2>読み込めませんでした</h2><p className="sub">{err}</p><div className="dialog-foot"><button className="btn-sticker" onClick={load}>もう一度</button></div></div> : <BulldogLoader label="勤怠を読み込み中…" />}</div>
+      <div className="bz-center">{err ? <div className="card bz-setup"><h2>読み込めませんでした</h2><p className="sub">{err}</p><div className="dialog-foot"><button className="btn-sticker" onClick={load}>もう一度</button></div></div> : <TimecardLoader />}</div>
     </BizShell>;
   }
 

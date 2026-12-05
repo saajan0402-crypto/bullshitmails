@@ -526,3 +526,57 @@ body.resizing iframe { pointer-events: none; }
 
 /* 画面の外にあるメール行は、見えるまで配置・描画の計算を省く */
 .list-body .item { content-visibility: auto; contain-intrinsic-size: auto 78px; }
+
+/* ---------- Todo：チェックリスト ---------- */
+.ck-mark { stroke-dasharray: 20; stroke-dashoffset: 20; animation: ck-mark 3.3s ease-out infinite; }
+.ck-2 { animation-name: ck-mark2; } .ck-3 { animation-name: ck-mark3; }
+.ck-strike { stroke-dasharray: 56; stroke-dashoffset: 56; animation: ck-strike 3.3s ease-out infinite; }
+.ck-s2 { animation-name: ck-strike2; } .ck-s3 { animation-name: ck-strike3; }
+.ck-pen { transform-box: view-box; animation: ck-pen 3.3s ease-in-out infinite; }
+@keyframes ck-mark   { 0%, 8%  { stroke-dashoffset: 20; opacity: 1; } 18%, 90% { stroke-dashoffset: 0; opacity: 1; } 100% { stroke-dashoffset: 0; opacity: 0; } }
+@keyframes ck-mark2  { 0%, 36% { stroke-dashoffset: 20; opacity: 1; } 46%, 90% { stroke-dashoffset: 0; opacity: 1; } 100% { stroke-dashoffset: 0; opacity: 0; } }
+@keyframes ck-mark3  { 0%, 64% { stroke-dashoffset: 20; opacity: 1; } 74%, 90% { stroke-dashoffset: 0; opacity: 1; } 100% { stroke-dashoffset: 0; opacity: 0; } }
+@keyframes ck-strike  { 0%, 18% { stroke-dashoffset: 56; opacity: 1; } 28%, 90% { stroke-dashoffset: 0; opacity: 1; } 100% { stroke-dashoffset: 0; opacity: 0; } }
+@keyframes ck-strike2 { 0%, 46% { stroke-dashoffset: 56; opacity: 1; } 56%, 90% { stroke-dashoffset: 0; opacity: 1; } 100% { stroke-dashoffset: 0; opacity: 0; } }
+@keyframes ck-strike3 { 0%, 74% { stroke-dashoffset: 56; opacity: 1; } 84%, 90% { stroke-dashoffset: 0; opacity: 1; } 100% { stroke-dashoffset: 0; opacity: 0; } }
+@keyframes ck-pen {
+  0%       { transform: translate(64px, 30px); }
+  8%, 18%  { transform: translate(57px, 36px); }
+  28%      { transform: translate(112px, 33px); }
+  36%, 46% { transform: translate(58px, 58px); }
+  56%      { transform: translate(104px, 55px); }
+  64%, 74% { transform: translate(59px, 80px); }
+  84%      { transform: translate(114px, 77px); }
+  100%     { transform: translate(64px, 30px); }
+}
+
+/* ---------- 勤怠：タイムレコーダー ---------- */
+.tc-card { transform-box: view-box; animation: tc-card 2.6s ease-in-out infinite; }
+.tc-mark { opacity: 0; animation: tc-mark 2.6s linear infinite; }
+.tc-burst { opacity: 0; animation: tc-burst 2.6s linear infinite; }
+.tc-min { transform-box: view-box; transform-origin: 80px 76px; animation: tc-min 2.6s steps(12) infinite; }
+@keyframes tc-card { 0%, 10% { transform: translateY(0); } 34%, 46% { transform: translateY(22px); } 66%, 100% { transform: translateY(0); } }
+@keyframes tc-mark { 0%, 40% { opacity: 0; } 42%, 92% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes tc-burst { 0%, 36% { opacity: 0; transform: scale(0.9); } 40% { opacity: 1; } 50%, 100% { opacity: 0; } }
+@keyframes tc-min { to { transform: rotate(360deg); } }
+
+/* ---------- 案件：グラフ ---------- */
+.ch-bar { transform-box: fill-box; transform-origin: 50% 100%; transform: scaleY(0); animation: ch-bar 3s cubic-bezier(.2, .8, .3, 1.15) infinite; }
+.ch-b2 { animation-name: ch-bar2; } .ch-b3 { animation-name: ch-bar3; } .ch-b4 { animation-name: ch-bar4; }
+.ch-line { stroke-dasharray: 100; stroke-dashoffset: 100; animation: ch-line 3s ease-out infinite; }
+.ch-arrow { opacity: 0; animation: ch-arrow 3s linear infinite; }
+.ch-coin { transform-box: view-box; animation: ch-coin 3s ease-in-out infinite; }
+@keyframes ch-bar  { 0%       { transform: scaleY(0); } 14%, 90% { transform: scaleY(1); } 100% { transform: scaleY(0); } }
+@keyframes ch-bar2 { 0%, 10%  { transform: scaleY(0); } 24%, 90% { transform: scaleY(1); } 100% { transform: scaleY(0); } }
+@keyframes ch-bar3 { 0%, 20%  { transform: scaleY(0); } 34%, 90% { transform: scaleY(1); } 100% { transform: scaleY(0); } }
+@keyframes ch-bar4 { 0%, 30%  { transform: scaleY(0); } 44%, 90% { transform: scaleY(1); } 100% { transform: scaleY(0); } }
+@keyframes ch-line { 0%, 46% { stroke-dashoffset: 100; opacity: 1; } 68%, 90% { stroke-dashoffset: 0; opacity: 1; } 100% { stroke-dashoffset: 0; opacity: 0; } }
+@keyframes ch-arrow { 0%, 66% { opacity: 0; } 70%, 90% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes ch-coin { 0%, 66% { transform: translateY(0); } 74% { transform: translateY(-10px); } 82% { transform: translateY(0); } 87% { transform: translateY(-4px); } 92%, 100% { transform: translateY(0); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .ck-mark, .ck-strike, .ck-pen, .tc-card, .tc-mark, .tc-burst, .tc-min, .ch-bar, .ch-line, .ch-arrow, .ch-coin { animation: none; }
+  .ck-mark, .ck-strike, .ch-line { stroke-dashoffset: 0; }
+  .ch-bar { transform: none; } .tc-mark, .ch-arrow { opacity: 1; }
+  .ck-pen { transform: translate(112px, 33px); }
+}

@@ -1,5 +1,6 @@
 // BullShit Todo&Memo：Webアプリ版（Cloudflare）と同じデータを、BullShitJobs の画面で扱う
 import React, { useEffect, useRef, useState } from 'react';
+import { ChecklistLoader } from '../components/Loader.jsx';
 import { useStore } from './store.js';
 import Dashboard from './Dashboard.jsx';
 import DueView from './DueView.jsx';
@@ -192,7 +193,9 @@ function TodoConnected({ baseUrl, settings, showToast, mobile, theme, onTheme, s
     ]
   });
 
-  const body = (
+  // はじめての読み込み（この端末にまだ何もないとき）だけアニメーションを出す
+  const firstLoad = !status.booted && !status.error;
+  const body = firstLoad ? <div className="td-loading"><ChecklistLoader /></div> : (
     <>
       {tab === 'dashboard' && <Dashboard scope={scope} data={data} actions={actions} onGoMemo={() => setTab('memo')} mobile={mobile} />}
       {tab === 'due' && <DueView data={data} actions={actions} />}

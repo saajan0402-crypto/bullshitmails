@@ -261,3 +261,4 @@ html.mobile .overlay:has(.td-quick) { align-items: flex-end; }
 .td-m .tab-lists .handle { display: grid; padding: 8px 6px; }
 .td-m .tab-lists .handle svg { width: 14px; height: 18px; }
 .td-m-hint { text-align: center; font-size: 11px; color: var(--muted); margin-top: 14px; }
+.td-loading { display: flex; justify-content: center; padding: 48px 0; }
