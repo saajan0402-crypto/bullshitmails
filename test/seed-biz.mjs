@@ -59,6 +59,9 @@ await api('POST', '/api/admin/leaves', { userId: yamada.id, date: '2026-10-20', 
 await api('POST', '/api/admin/leaves', { userId: sato.id, date: '2026-11-21', kind: 'paid', unit: 'full', force: true }, A).catch(() => {});
 await api('POST', '/api/admin/leaves', { userId: suzuki.id, date: '2026-11-11', kind: 'paid', unit: 'am' }, A);
 await api('POST', '/api/admin/leaves', { userId: setup.user.id, date: '2026-11-27', kind: 'special', unit: 'full' }, A);
+// 付与前の有給（残日数超え）：田中は入社したばかり
+await api('POST', '/api/admin/leaves', { userId: tanaka.id, date: '2026-11-20', kind: 'paid', unit: 'full', force: true }, A);
+await api('POST', '/api/admin/leaves', { userId: tanaka.id, date: '2026-12-02', kind: 'paid', unit: 'am', force: true }, A);
 
 // 社員の端末（山田）
 const inv = await api('POST', `/api/admin/users/${yamada.id}/invite`, {}, A);

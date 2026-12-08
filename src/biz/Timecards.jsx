@@ -7,6 +7,7 @@ import * as L from './labor.js';
 import { DayDialog, LeaveDialog, GrantDialog, ConfirmDialog, HolidayDialog, dateLabel } from './BizDialogs.jsx';
 import { TeamTab, MonthTab, AlertsTab, MembersTab, CompanyTab, AlertList } from './TimecardsAdmin.jsx';
 import { Stat, MonthPicker } from './ui.jsx';
+import AlertDetail from './AlertDetail.jsx';
 import './biz.css';
 
 // 社員：自分の打刻・勤務表・休暇・申請。管理者（経営者）は打刻・有給の対象外で、社員の確認と承認だけ
@@ -54,6 +55,7 @@ function Timecards({ me, mobile, theme, onTheme, showToast }) {
   const [err, setErr] = useState('');
   const [viewUser, setViewUser] = useState(admin ? null : myId);
   const [dialog, setDialog] = useState(null);
+  const [sheetYm, setSheetYm] = useState(() => L.jstDate().slice(0, 7));
   const now = useNow();
 
   const load = useCallback(async () => {
@@ -116,6 +118,28 @@ function Timecards({ me, mobile, theme, onTheme, showToast }) {
     reload: load
   };
 
+  // 1日の勤務を直すダイアログ（勤務表・アラートの詳しい画面から）
+  const editDay = (p, date) => {
+    const today = L.jstDate();
+    const mode = admin ? 'admin' : ctx.settings.selfEdit && date >= L.addDays(today, -35) ? 'self' : 'request';
+    const day = p.days.find(d => d.date === date) || null;
+    const pending = p.requests.some(r => r.type === 'fix' && r.status === 'pending' && r.date === date);
+    setDialog(<DayDialog date={date} day={day} who={p.user.name} mode={mode} pending={pending}
+      onClose={() => setDialog(null)}
+      onSubmit={(payload, reason) => act.saveDay(p.user.id, date, payload, reason, mode)}
+      onDelete={admin ? () => act.deleteDay(p.user.id, date) : null}
+      loadHistory={admin && day ? () => biz('GET', `/api/admin/audit?user=${p.user.id}&date=${date}`).then(r => r.audit) : null} />);
+  };
+  const openAlert = (userId, alert) => {
+    const p = ctx.per[userId];
+    if (!p) return;
+    setDialog(<AlertDetail alert={alert} p={p} settings={ctx.settings} now={Date.now()} canEdit={admin || userId === myId}
+      onClose={() => setDialog(null)}
+      onOpenDay={date => editDay(p, date)}
+      onOpenSheet={ym => { setDialog(null); setViewUser(userId); setSheetYm(ym); setTab('sheet'); }}
+      onOpenLeave={() => { setViewUser(userId); setTab('leave'); }} />);
+  };
+
   if (!ctx) {
     return <BizShell mobile={mobile} mode="timecards" theme={theme} onTheme={onTheme}>
       <div className="bz-center">{err ? <div className="card bz-setup"><h2>読み込めませんでした</h2><p className="sub">{err}</p><div className="dialog-foot"><button className="btn-sticker" onClick={load}>もう一度</button></div></div> : <TimecardLoader />}</div>
@@ -137,12 +161,12 @@ function Timecards({ me, mobile, theme, onTheme, showToast }) {
   const noStaff = admin && !viewP && ['sheet', 'leave'].includes(tab) && (
     <div className="card bz-empty">まだ社員がいません。「社員」タブで社員を追加して、招待コードを渡してください。</div>
   );
-  const common = { ctx, me, myId, admin, now, alerts, act, setDialog, userName, mobile, showToast };
+  const common = { ctx, me, myId, admin, now, alerts, act, setDialog, userName, mobile, showToast, openAlert, editDay };
   const body = (
     <>
       {!admin && tab === 'home' && <HomeTab {...common} p={ctx.per[myId]} pending={badge.req} goto={setTab} />}
       {noStaff}
-      {tab === 'sheet' && viewP && <SheetTab {...common} p={viewP} picker={picker} />}
+      {tab === 'sheet' && viewP && <SheetTab {...common} p={viewP} picker={picker} ym={sheetYm} setYm={setSheetYm} />}
       {tab === 'leave' && viewP && <LeaveTab {...common} p={viewP} picker={picker} />}
       {tab === 'req' && <ReqTab {...common} />}
       {admin && tab === 'team' && <TeamTab {...common} open={id => { setViewUser(id); setTab('sheet'); }} />}
@@ -190,7 +214,7 @@ function stateOf(p, now) {
   return { state: 'off', day: null };
 }
 
-function HomeTab({ ctx, p, now, alerts, act, pending, goto, myId, mobile }) {
+function HomeTab({ ctx, p, now, alerts, act, pending, goto, myId, mobile, openAlert }) {
   const [busy, setBusy] = useState(false);
   const st = stateOf(p, now);
   const w = st.day ? L.dayWork(st.day, { now, legalHolidayDow: ctx.settings.legalHolidayDow }) : null;
@@ -270,7 +294,7 @@ function HomeTab({ ctx, p, now, alerts, act, pending, goto, myId, mobile }) {
           {five && five.need > 0 && <div className="bz-muted">{L.addDays(five.windowEnd, -1).replace(/-/g, '/')} までにあと {five.need}日 取得が必要です</div>}
         </section>
         {pending > 0 && <button className="card bz-panel bz-pending" onClick={() => goto('req')}><span>承認待ちの申請が <b>{pending}件</b> あります</span></button>}
-        {mine.length > 0 && <section className="card bz-panel"><div className="bz-panel-head"><h3>お知らせ</h3></div><AlertList list={mine} /></section>}
+        {mine.length > 0 && <section className="card bz-panel"><div className="bz-panel-head"><h3>お知らせ</h3></div><AlertList list={mine} onOpen={a => openAlert(myId, a)} /></section>}
       </div>
     </div>
   );
@@ -279,8 +303,7 @@ function HomeTab({ ctx, p, now, alerts, act, pending, goto, myId, mobile }) {
 
 // ---------- 勤務表 ----------
 
-function SheetTab({ ctx, p, now, admin, myId, act, setDialog, picker, mobile, userName }) {
-  const [ym, setYm] = useState(L.jstDate(now).slice(0, 7));
+function SheetTab({ ctx, p, now, admin, myId, act, setDialog, picker, mobile, userName, ym, setYm, editDay }) {
   const sum = L.monthSummary({ user: p.user, days: p.days, leaves: p.leaves, holidays: p.holidays, settings: ctx.settings, ym, now });
   const today = L.jstDate(now);
   const pendingFix = new Set(p.requests.filter(r => r.type === 'fix' && r.status === 'pending').map(r => r.date));
@@ -293,12 +316,7 @@ function SheetTab({ ctx, p, now, admin, myId, act, setDialog, picker, mobile, us
   const open = row => {
     if (canEdit && holMode) return openHoliday(row);
     if (!canEdit || row.date > today) return;
-    const mode = modeFor(row.date);
-    setDialog(<DayDialog date={row.date} day={row.day} who={p.user.name} mode={mode} pending={pendingFix.has(row.date)}
-      onClose={() => setDialog(null)}
-      onSubmit={(payload, reason) => act.saveDay(p.user.id, row.date, payload, reason, mode)}
-      onDelete={admin ? () => act.deleteDay(p.user.id, row.date) : null}
-      loadHistory={admin && row.day ? () => biz('GET', `/api/admin/audit?user=${p.user.id}&date=${row.date}`).then(r => r.audit) : null} />);
+    editDay(p, row.date);
   };
   const csv = () => downloadCsv(`勤務表_${p.user.name}_${ym}.csv`, [
     ['日付', '曜日', '区分', '出勤', '退勤', '休憩', '労働時間', '深夜', '休暇', 'メモ'],

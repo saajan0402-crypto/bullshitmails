@@ -7,13 +7,16 @@ import { Stat, MonthPicker } from './ui.jsx';
 
 const LEVEL = { danger: '要対応', warn: '注意', info: 'お知らせ' };
 
-export function AlertList({ list, who }) {
+export function AlertList({ list, who, onOpen }) {
   return (
     <ul className="bz-alerts">
       {list.map((a, i) => (
-        <li key={i} className={'bz-alert ' + a.level}>
-          <span className="bz-alert-lv">{LEVEL[a.level]}</span>
-          <div><b>{who ? `${who}：` : ''}{a.title}</b><div className="bz-alert-d">{a.detail}</div></div>
+        <li key={i}>
+          <button className={'bz-alert ' + a.level} onClick={() => onOpen && onOpen(a)} disabled={!onOpen}>
+            <span className="bz-alert-lv">{LEVEL[a.level]}</span>
+            <div><b>{who ? `${who}：` : ''}{a.title}</b><div className="bz-alert-d">{a.detail}</div></div>
+            {onOpen && <span className="bz-alert-more">くわしく ›</span>}
+          </button>
         </li>
       ))}
     </ul>
@@ -108,7 +111,7 @@ export function MonthTab({ ctx, now, open, mobile }) {
 }
 
 // ---------- アラート ----------
-export function AlertsTab({ ctx, alerts, open }) {
+export function AlertsTab({ ctx, alerts, open, openAlert }) {
   const [showInfo, setShowInfo] = useState(false);
   const groups = ctx.staff.map(u => ({ u, list: (alerts[u.id] || []).filter(a => showInfo || a.level !== 'info') })).filter(g => g.list.length);
   return (
@@ -120,7 +123,7 @@ export function AlertsTab({ ctx, alerts, open }) {
       {groups.map(({ u, list }) => (
         <section key={u.id} className="card bz-panel">
           <div className="bz-panel-head"><h3>{u.name}</h3><button className="linkish" onClick={() => open(u.id)}>勤務表を見る</button></div>
-          <AlertList list={list} />
+          <AlertList list={list} onOpen={a => openAlert(u.id, a)} />
         </section>
       ))}
       <div className="bz-muted">
@@ -309,13 +312,13 @@ function GoogleShare({ showToast }) {
       <div className="bz-panel-head"><h3>Googleカレンダー（社員それぞれのアカウント）</h3></div>
       <div className="bz-muted">このPCのカレンダー連携の設定（Google Cloud のクライアントID・シークレット）を会社のサーバーに預けると、社員はカレンダー画面の「Googleでログイン」だけで自分の Google カレンダーをつなげます。社員の予定はそれぞれの端末にだけ表示され、ほかの人には見えません。</div>
       {st && (st.shared
-        ? <div className="bz-note">配布中です（{String(st.clientId || '').slice(0, 18)}…）。</div>
+        ? <div className="bz-ok">✓ 社員に配っています（{String(st.clientId || '').slice(0, 18)}…）。これで完了です。社員はカレンダー画面の「Googleでログイン」（すでに自分で設定した人は「会社の設定に切り替える」）からつなげます。</div>
         : <div className="bz-muted">まだ配っていません。</div>)}
-      <div className="bz-warn">Google Cloud の「OAuth 同意画面」がテスト中の場合は、社員の Google アカウント（メールアドレス）を「テストユーザー」に追加してください。追加していない人はログインできません。</div>
+      <div className="bz-muted">ログインで「アクセスをブロック」と出る場合は、Google Cloud の公開ステータスが「テスト中」です。社員の Google アカウントをテストユーザーに追加するか、アプリを公開（本番環境）にしてください。</div>
       <div className="bz-toolbar">
         <button className="btn-sticker" disabled={busy} onClick={share}>{st && st.shared ? 'このPCの設定で配り直す' : 'このPCの設定を社員に配る'}</button>
         {st && st.shared && <button className="btn" disabled={busy} onClick={stop}>配るのをやめる</button>}
-        <button className="linkish" onClick={() => window.bsm.openExternal('https://console.cloud.google.com/auth/audience')}>Google Cloud（テストユーザー）を開く</button>
+        <button className="linkish" onClick={() => window.bsm.openExternal('https://console.cloud.google.com/auth/audience')}>Google Cloud（公開ステータス）を開く</button>
       </div>
     </section>
   );

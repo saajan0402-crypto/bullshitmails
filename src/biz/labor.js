@@ -191,14 +191,18 @@ export function leaveLedger({ grants = [], leaves = [], dailyHours = 8, today = 
     .map(g => ({ ...g, expires: addMonths(g.date, Number(expireMonths) || 24), used: 0 }))
     .sort((a, b) => a.date.localeCompare(b.date));
   const uses = leaves.filter(l => l.kind === 'paid' && !l.deleted).sort((a, b) => a.date.localeCompare(b.date));
-  const uncovered = [];
+  const uncovered = [], usesOut = [];
   for (const u of uses) {
-    let amt = leaveDays(u, dailyHours);
+    const total = leaveDays(u, dailyHours);
+    let amt = total;
+    const alloc = [];
     for (const g of gs) {
       if (amt <= 1e-9) break;
-      if (g.date <= u.date && u.date < g.expires) { const take = Math.min(amt, g.days - g.used); if (take > 0) { g.used += take; amt -= take; } }
+      if (g.date <= u.date && u.date < g.expires) { const take = Math.min(amt, g.days - g.used); if (take > 0) { g.used += take; amt -= take; alloc.push({ grant: g.date, take }); } }
     }
-    if (amt > 1e-9) uncovered.push({ ...u, short: amt });
+    const short = amt > 1e-9 ? Math.round(amt * 1000) / 1000 : 0;
+    usesOut.push({ ...u, days: total, alloc, short });
+    if (short) uncovered.push({ ...u, short });
   }
   let balance = 0;
   for (const g of gs) {
@@ -206,7 +210,7 @@ export function leaveLedger({ grants = [], leaves = [], dailyHours = 8, today = 
     g.state = today >= g.expires ? 'expired' : today < g.date ? 'future' : 'active';
     if (g.state === 'active') balance += g.remaining;
   }
-  return { grants: gs, balance, uncovered };
+  return { grants: gs, balance, uncovered, uses: usesOut };
 }
 
 /** 年5日の取得義務の進み具合（10日以上の付与ごと） */
@@ -343,23 +347,26 @@ export function computeAlerts({ user = {}, days = [], leaves = [], grants = [], 
     const rest = Date.parse(sorted[i].in) - Date.parse(sorted[i - 1].out);
     if (rest > 0 && rest < s.intervalHours * HOUR && sorted[i].date !== sorted[i - 1].date) shortRest.push(sorted[i].date);
   }
-  if (shortRest.length) out.push(A('info', 'interval', `勤務の間隔が${s.intervalHours}時間未満の日があります`, `${shortRest.map(d => d.slice(5).replace('-', '/')).join('・')}（勤務間インターバルは努力義務です）`));
+  if (shortRest.length) out.push(A('info', 'interval', `勤務の間隔が${s.intervalHours}時間未満の日があります`, `${shortRest.map(d => d.slice(5).replace('-', '/')).join('・')}（勤務間インターバルは努力義務です）`, { dates: shortRest }));
 
   // 有給
   for (const f of fiveDayStatus({ grants, leaves, today, warnMonths: s.fiveDayWarnMonths })) {
     const last = addDays(f.windowEnd, -1);
     const range = `${f.grantDate.replace(/-/g, '/')}〜${last.replace(/-/g, '/')}`;
     const by = `${+last.slice(5, 7)}/${+last.slice(8)}`;
-    if (f.state === 'violated') out.push(A('danger', 'paid5', '年5日の有給取得ができていません', `${range} の取得は ${f.taken}日。義務の5日に足りません。`));
-    else if (f.state === 'danger' || f.state === 'warn') out.push(A(f.state, 'paid5', `${by}までに有給をあと${f.need}日取ってください（年5日の取得義務）`, `${range} の取得は ${f.taken}日（期限まで残り${f.daysLeft}日）。`));
+    if (f.state === 'violated') out.push(A('danger', 'paid5', '年5日の有給取得ができていません', `${range} の取得は ${f.taken}日。義務の5日に足りません。`, { grantDate: f.grantDate }));
+    else if (f.state === 'danger' || f.state === 'warn') out.push(A(f.state, 'paid5', `${by}までに有給をあと${f.need}日取ってください（年5日の取得義務）`, `${range} の取得は ${f.taken}日（期限まで残り${f.daysLeft}日）。`, { grantDate: f.grantDate }));
   }
   const ledger = leaveLedger({ grants, leaves, dailyHours: Number(user.dailyHours) || s.stdHoursPerDay, today, expireMonths: s.leaveExpireMonths });
   for (const g of ledger.grants) {
     if (g.state !== 'active' || g.remaining <= 0) continue;
     const left = daysBetween(today, g.expires);
-    if (left <= 60) out.push(A('info', 'expire', `有給 ${g.remaining}日 がまもなく時効で消えます`, `${g.date.replace(/-/g, '/')} 付与分。${addDays(g.expires, -1).replace(/-/g, '/')} まで（あと${left}日）。`));
+    if (left <= 60) out.push(A('info', 'expire', `有給 ${g.remaining}日 がまもなく時効で消えます`, `${g.date.replace(/-/g, '/')} 付与分。${addDays(g.expires, -1).replace(/-/g, '/')} まで（あと${left}日）。`, { grantDate: g.date }));
   }
-  if (ledger.uncovered.length) out.push(A('warn', 'overdraw', '有給の残日数を超えて取得しています', ledger.uncovered.map(u => u.date.slice(5).replace('-', '/')).join('・')));
+  if (ledger.uncovered.length) {
+    const sum = Math.round(ledger.uncovered.reduce((n, u) => n + u.short, 0) * 10) / 10;
+    out.push(A('warn', 'overdraw', `有給の残日数を超えて取得しています（合計${sum}日の不足）`, ledger.uncovered.map(u => `${u.date.slice(0, 4)}/${u.date.slice(5).replace('-', '/')}`).join('・'), { dates: ledger.uncovered.map(u => u.date) }));
+  }
   const hourUsed = leaves.filter(l => l.kind === 'paid' && l.unit === 'hour' && !l.deleted && l.date > addYears(today, -1)).reduce((n, l) => n + (Number(l.hours) || 0), 0);
   const hourCap = 5 * (Number(user.dailyHours) || s.stdHoursPerDay);
   if (hourUsed > hourCap) out.push(A('warn', 'hourcap', '時間単位の有給が年5日分を超えています', `直近1年で ${hourUsed}時間（上限 ${hourCap}時間）。`));
