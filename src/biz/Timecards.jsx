@@ -196,8 +196,8 @@ function HomeTab({ ctx, p, now, alerts, act, pending, goto, myId, mobile }) {
   const w = st.day ? L.dayWork(st.day, { now, legalHolidayDow: ctx.settings.legalHolidayDow }) : null;
   const ym = L.jstDate(now).slice(0, 7);
   const sum = L.monthSummary({ user: p.user, days: p.days, leaves: p.leaves, holidays: p.holidays, settings: ctx.settings, ym, now });
-  const ledger = L.leaveLedger({ grants: p.grants, leaves: p.leaves, dailyHours: p.user.dailyHours || ctx.settings.stdHoursPerDay, today: L.jstDate(now) });
-  const five = L.fiveDayStatus({ grants: p.grants, leaves: p.leaves, today: L.jstDate(now) }).filter(f => f.windowEnd > L.jstDate(now)).pop();
+  const ledger = L.leaveLedger({ grants: p.grants, leaves: p.leaves, dailyHours: p.user.dailyHours || ctx.settings.stdHoursPerDay, today: L.jstDate(now), expireMonths: ctx.settings.leaveExpireMonths });
+  const five = L.fiveDayStatus({ grants: p.grants, leaves: p.leaves, today: L.jstDate(now), warnMonths: ctx.settings.fiveDayWarnMonths }).filter(f => f.windowEnd > L.jstDate(now)).pop();
   const press = async kind => { setBusy(true); try { await act.punch(kind); } catch (e) { /* toast済み */ } finally { setBusy(false); } };
   const d = new Date(now);
   const label = { off: '勤務外', work: '勤務中', break: '休憩中', done: '退勤済み' }[st.state];
@@ -379,8 +379,8 @@ function SheetTab({ ctx, p, now, admin, myId, act, setDialog, picker, mobile, us
 function LeaveTab({ ctx, p, now, admin, myId, act, setDialog, picker, mobile }) {
   const today = L.jstDate(now);
   const daily = p.user.dailyHours || ctx.settings.stdHoursPerDay;
-  const ledger = L.leaveLedger({ grants: p.grants, leaves: p.leaves, dailyHours: daily, today });
-  const five = L.fiveDayStatus({ grants: p.grants, leaves: p.leaves, today });
+  const ledger = L.leaveLedger({ grants: p.grants, leaves: p.leaves, dailyHours: daily, today, expireMonths: ctx.settings.leaveExpireMonths });
+  const five = L.fiveDayStatus({ grants: p.grants, leaves: p.leaves, today, warnMonths: ctx.settings.fiveDayWarnMonths });
   const deletedGrants = p.grants.filter(g => g.deleted);
   const self = p.user.id === myId;
   const history = [...p.leaves].sort((a, b) => b.date.localeCompare(a.date));
@@ -406,7 +406,9 @@ function LeaveTab({ ctx, p, now, admin, myId, act, setDialog, picker, mobile }) 
           <div className="bz-panel-head"><h3>残り</h3></div>
           <div className="bz-hero">{ledger.balance}<small>日</small></div>
           {!p.user.hireDate && <div className="bz-warn">入社日が未登録のため、法定の有給が自動で付与されません。{admin ? '「社員」画面で入社日を入れてください。' : '管理者に伝えてください。'}</div>}
-          <div className="bz-muted">入社6か月後から毎年、法定の日数を自動で付与します（出勤率8割以上が前提。満たさない場合は管理者が付与を取り消してください）。古い付与分から使い、付与日から2年で時効です。</div>
+          <div className="bz-muted">{ctx.settings.leaveMode === 'fixed'
+            ? `毎年${ctx.settings.leaveGrantMonth}月${ctx.settings.leaveGrantDay}日に${ctx.settings.leaveGrantDays}日を付与します（入社6か月までにその日が来ない人は、入社6か月で法定の日数を先に付与）。`
+            : '入社6か月後から毎年、法定の日数を自動で付与します。'}古い付与分から使い、使わなかった分は付与日から{ctx.settings.leaveExpireMonths}か月で消えます。出勤率8割以上が前提で、満たさない場合は管理者が付与を取り消してください。</div>
         </section>
         <section className="card bz-panel">
           <div className="bz-panel-head"><h3>年5日の取得義務</h3></div>

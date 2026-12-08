@@ -91,6 +91,7 @@ export default function CalendarSetup({ status, onStatus, compact }) {
             {waiting
               ? <><span className="hint" style={{ fontSize: 13, color: 'var(--muted)' }}>ブラウザでログインして許可してください…</span><button className="btn-ghost" onClick={() => api.gcal.cancelSignIn()}>中止</button></>
               : <><button className="btn-ghost" onClick={async () => { onStatus({ ...status, configured: false }); }}>IDを入れ直す</button>
+                {company && <button className="btn" onClick={useCompany}>会社の設定に切り替える</button>}
                 <button className="btn-sticker" style={{ height: 44 }} onClick={signIn}>Googleでログイン</button></>}
           </div>
         </div>

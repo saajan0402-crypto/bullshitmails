@@ -117,13 +117,15 @@ async function authUser(req, db) {
 const requireAdmin = u => { if (u.role !== 'admin') fail(403, '管理者だけができる操作です'); };
 
 // 法定の有給を自動で付与（入社日から今日まで。削除済みの自動付与は作り直さない）
-async function ensureAutoGrants(db, users) {
+async function ensureAutoGrants(db, users, settings) {
   const today = jstDate();
+  const policy = settings || await getSettings(db);
   const stmts = [];
   for (const u of users) {
     if (!u.hire_date || !u.active || u.role === 'admin') continue; // 管理者（経営者）は勤怠・有給の対象外
-    for (const g of autoGrants(u.hire_date, u.weekly_days, u.weekly_hours, today)) {
-      stmts.push(db.prepare("INSERT OR IGNORE INTO grants (id, user_id, grant_date, days, source, note, created_at) VALUES (?, ?, ?, ?, 'auto', '法定の自動付与', ?)").bind(uid(), u.id, g.date, g.days, nowIso()));
+    for (const g of autoGrants(u.hire_date, u.weekly_days, u.weekly_hours, today, policy)) {
+      const note = policy.leaveMode === 'fixed' && !g.legal ? '会社の定めによる付与' : '法定の自動付与';
+      stmts.push(db.prepare("INSERT OR IGNORE INTO grants (id, user_id, grant_date, days, source, note, created_at) VALUES (?, ?, ?, ?, 'auto', ?, ?)").bind(uid(), u.id, g.date, g.days, note, nowIso()));
     }
   }
   for (let i = 0; i < stmts.length; i += 50) await db.batch(stmts.slice(i, i + 50));
@@ -213,12 +215,13 @@ function validLeave(p) {
 async function checkPaidBalance(db, settings, userId, date, leave) {
   if (leave.kind !== 'paid') return;
   const u = await one(db, 'SELECT * FROM users WHERE id = ?', userId);
-  await ensureAutoGrants(db, [u]);
+  await ensureAutoGrants(db, [u], settings);
   const grants = (await all(db, 'SELECT * FROM grants WHERE user_id = ? AND deleted = 0', userId)).map(grantOut);
   const leaves = (await all(db, 'SELECT * FROM leaves WHERE user_id = ? AND deleted = 0', userId)).map(leaveOut);
   const daily = u.daily_hours || settings.stdHoursPerDay;
-  const r = leaveLedger({ grants, leaves: [...leaves, { ...leave, date }], dailyHours: daily, today: date });
-  if (r.uncovered.length) fail(409, `有給の残日数が足りません（${date} 時点の残り ${leaveLedger({ grants, leaves, dailyHours: daily, today: date }).balance}日）`);
+  const em = settings.leaveExpireMonths;
+  const r = leaveLedger({ grants, leaves: [...leaves, { ...leave, date }], dailyHours: daily, today: date, expireMonths: em });
+  if (r.uncovered.length) fail(409, `有給の残日数が足りません（${date} 時点の残り ${leaveLedger({ grants, leaves, dailyHours: daily, today: date, expireMonths: em }).balance}日）`);
 }
 async function addLeave(db, actor, userId, date, leave, requestId) {
   if (leave.unit !== 'hour') {
@@ -346,7 +349,7 @@ async function handle(req, env) {
     if (who === 'all') { requireAdmin(me); users = await all(db, 'SELECT * FROM users WHERE active = 1 ORDER BY created_at'); }
     else users = [await one(db, 'SELECT * FROM users WHERE id = ?', targetUser(who))];
     users = users.filter(Boolean);
-    await ensureAutoGrants(db, users);
+    await ensureAutoGrants(db, users, settings);
     const ids = users.map(u => u.id);
     const ph = ids.map(() => '?').join(',') || "''";
     const hols = await all(db, `SELECT * FROM user_holidays WHERE user_id IN (${ph}) AND date >= ?`, ...ids, from);
@@ -596,11 +599,22 @@ async function handle(req, env) {
       agreementStartMonth: v => Math.max(1, Math.min(12, Math.round(Number(v) || 4))),
       fiscalStartMonth: v => Math.max(1, Math.min(12, Math.round(Number(v) || 4))),
       intervalHours: v => Math.max(0, Math.min(24, Number(v) || 0)),
-      selfEdit: v => !!v
+      selfEdit: v => !!v,
+      leaveMode: v => (v === 'fixed' ? 'fixed' : 'law'),
+      leaveGrantMonth: v => Math.max(1, Math.min(12, Math.round(Number(v) || 7))),
+      leaveGrantDay: v => Math.max(1, Math.min(28, Math.round(Number(v) || 1))),
+      leaveGrantDays: v => { const n = Number(v); if (!(n >= 10 && n <= 40)) fail(400, '付与日数は10〜40日で入れてください'); return n; },
+      leaveExpireMonths: v => { const n = Math.round(Number(v)); if (!(n >= 24 && n <= 120)) fail(400, '有給が消えるまでの期間は24か月以上にしてください（法律の時効は2年）'); return n; },
+      fiveDayWarnMonths: v => Math.max(1, Math.min(11, Math.round(Number(v) || 3)))
     };
     const stmts = [];
     for (const [k, fn] of Object.entries(allowed)) if (k in b) stmts.push(db.prepare('INSERT OR REPLACE INTO settings (k, v) VALUES (?, ?)').bind(k, JSON.stringify(fn(b[k]))));
     if (stmts.length) await db.batch(stmts);
+    // 有給の付与ルールが変わったら、自動の付与を作り直す（手で取り消したもの・手動の付与は残す）
+    const before = settings, after = await getSettings(db);
+    if (['leaveMode', 'leaveGrantMonth', 'leaveGrantDay', 'leaveGrantDays'].some(k => before[k] !== after[k])) {
+      await run(db, "DELETE FROM grants WHERE source = 'auto' AND deleted = 0");
+    }
     await audit(db, me.id, null, null, 'settings', b);
     return json({ settings: await getSettings(db) });
   }

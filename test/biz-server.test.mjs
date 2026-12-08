@@ -265,6 +265,16 @@ await t('Excel の取り込み：下見→取り込み・記録がある日は�
   const again = await api('POST', '/api/admin/import', payload, A);
   assert.equal(again.data.days, 0); // 2回目は全部飛ばす
 });
+await t('有給のルールを「毎年7/1に20日」に変えると、自動の付与が作り直される', async () => {
+  await api('PUT', '/api/admin/settings', { leaveMode: 'fixed', leaveGrantMonth: 7, leaveGrantDay: 1, leaveGrantDays: 20, leaveExpireMonths: 24, fiveDayWarnMonths: 4 }, A);
+  const ov = await api('GET', `/api/overview?user=${Bid}`, null, A);
+  const auto = ov.data.grants.filter(g => g.source === 'auto' && !g.deleted).map(g => [g.date, g.days]);
+  assert.deepEqual(auto.slice(0, 2), [['2024-07-01', 20], ['2025-07-01', 20]]);
+  assert.equal((await api('PUT', '/api/admin/settings', { leaveExpireMonths: 12 }, A)).status, 400);
+  await api('PUT', '/api/admin/settings', { leaveMode: 'law' }, A);
+  const back = await api('GET', `/api/overview?user=${Bid}`, null, A);
+  assert.equal(back.data.grants.filter(g => g.source === 'auto' && !g.deleted)[0].date, '2024-10-01');
+});
 await t('設定の保存・おかしな値は断る', async () => {
   const r = await api('PUT', '/api/admin/settings', { specialClause: true, legalHolidayDow: 6, holidays: [{ date: '2026-12-29', name: '年末休業' }] }, A);
   assert.equal(r.data.settings.specialClause, true); assert.equal(r.data.settings.holidays.length, 1);

@@ -65,7 +65,7 @@ export function MonthTab({ ctx, now, open, mobile }) {
   const rows = ctx.staff.map(u => {
     const p = ctx.per[u.id];
     const s = L.monthSummary({ user: u, days: p.days, leaves: p.leaves, holidays: p.holidays, settings: ctx.settings, ym, now });
-    const ledger = L.leaveLedger({ grants: p.grants, leaves: p.leaves, dailyHours: u.dailyHours || ctx.settings.stdHoursPerDay, today });
+    const ledger = L.leaveLedger({ grants: p.grants, leaves: p.leaves, dailyHours: u.dailyHours || ctx.settings.stdHoursPerDay, today, expireMonths: ctx.settings.leaveExpireMonths });
     return { u, s, balance: ledger.balance };
   });
   const csv = () => downloadCsv(`月次勤怠_${ym}.csv`, [
@@ -245,6 +245,33 @@ export function CompanyTab({ ctx, showToast, onSaved }) {
             <input aria-label="休日の名前" value={hol.name} onChange={e => setHol(h => ({ ...h, name: e.target.value }))} placeholder="例：年末年始休業" />
             <button className="btn" disabled={!hol.date} onClick={() => { set('holidays', [...s.holidays.filter(x => x.date !== hol.date), hol].sort((a, b) => a.date.localeCompare(b.date))); setHol({ date: '', name: '' }); }}>追加</button>
           </div>
+        </div>
+      </section>
+      <section className="card bz-panel">
+        <div className="bz-panel-head"><h3>有給休暇のルール</h3></div>
+        <div className="chips">
+          <button className={'chip' + (s.leaveMode !== 'fixed' ? ' on' : '')} onClick={() => set('leaveMode', 'law')}>法定どおり（入社日から）</button>
+          <button className={'chip' + (s.leaveMode === 'fixed' ? ' on' : '')} onClick={() => set('leaveMode', 'fixed')}>毎年決まった日に全員へ付与</button>
+        </div>
+        {s.leaveMode === 'fixed' ? (
+          <>
+            <div className="grid2">
+              <div className="field"><label>付与する日</label>
+                <div className="bz-inline-form">
+                  <select className="bz-select" aria-label="付与する月" value={s.leaveGrantMonth} onChange={e => set('leaveGrantMonth', Number(e.target.value))}>{Array.from({ length: 12 }, (_, i) => <option key={i} value={i + 1}>{i + 1}月</option>)}</select>
+                  <select className="bz-select" aria-label="付与する日" value={s.leaveGrantDay} onChange={e => set('leaveGrantDay', Number(e.target.value))}>{Array.from({ length: 28 }, (_, i) => <option key={i} value={i + 1}>{i + 1}日</option>)}</select>
+                </div></div>
+              <div className="field"><label htmlFor="co-gd">付与する日数</label><input id="co-gd" type="number" min="10" max="40" value={s.leaveGrantDays} onChange={e => set('leaveGrantDays', e.target.value)} /></div>
+            </div>
+            <span className="bz-muted">勤続年数に関係なく、毎年この日に全員へ付与します。入社6か月までにこの日が来ない人には、法律の最低限として入社6か月の時点で法定の日数（通常10日）を先に付与します。</span>
+          </>
+        ) : <span className="bz-muted">入社6か月後から毎年、勤続年数に応じた法定の日数（10〜20日。パートは比例付与）を付与します。</span>}
+        <div className="grid2">
+          <div className="field"><label htmlFor="co-ex">使わなかった有給が消えるまで</label>
+            <select id="co-ex" value={s.leaveExpireMonths} onChange={e => set('leaveExpireMonths', Number(e.target.value))}>{[24, 36, 48, 60].map(m => <option key={m} value={m}>{m}か月</option>)}</select></div>
+          <div className="field"><label htmlFor="co-5d">年5日の取得のアラートを出し始める時期</label>
+            <select id="co-5d" value={s.fiveDayWarnMonths} onChange={e => set('fiveDayWarnMonths', Number(e.target.value))}>{[1, 2, 3, 4, 5, 6].map(m => <option key={m} value={m}>期限の{m}か月前から</option>)}</select>
+            <span className="hint">{s.leaveMode === 'fixed' ? `期限は ${s.leaveGrantMonth === 1 ? 12 : s.leaveGrantMonth - 1}月末。いまの設定だと ${((s.leaveGrantMonth - 1 - s.fiveDayWarnMonths + 24) % 12) + 1}月1日から、5日に足りない人に「あと何日」を出します。` : '期限は付与日から1年後です。'}</span></div>
         </div>
       </section>
       <section className="card bz-panel">

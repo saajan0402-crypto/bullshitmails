@@ -27,7 +27,13 @@ export const DEFAULT_SETTINGS = {
   agreementStartMonth: 4,      // 36協定の起算月
   fiscalStartMonth: 4,         // 決算期の始まり（案件の年度集計）
   intervalHours: 11,           // 勤務間インターバル（努力義務）の目安
-  selfEdit: true               // 社員が自分で出退勤・休憩を直せる（変更は記録に残る）
+  selfEdit: true,              // 社員が自分で出退勤・休憩を直せる（変更は記録に残る）
+  // 有給の付与ルール：law＝法定どおり（入社6か月後から毎年・勤続年数で日数が増える）
+  //                   fixed＝毎年決まった日に全員へ同じ日数（入社6か月までに付与日が来ない人には法定の日数を先に付与）
+  leaveMode: 'law',
+  leaveGrantMonth: 7, leaveGrantDay: 1, leaveGrantDays: 20,
+  leaveExpireMonths: 24,       // 使わなかった有給が消えるまで（法律では2年）
+  fiveDayWarnMonths: 3         // 年5日の取得義務：期限の何か月前からアラートを出すか
 };
 export const withDefaults = s => ({ ...DEFAULT_SETTINGS, ...(s || {}) });
 
@@ -157,10 +163,20 @@ export function grantDaysFor(weeklyDays = 5, weeklyHours = 40, index = 0) {
   const key = (weeklyHours >= 30 || weeklyDays >= 5) ? 5 : Math.max(1, Math.min(4, Math.round(weeklyDays)));
   return GRANT_TABLE[key][Math.min(index, 6)];
 }
-/** 入社日から until までに発生する法定の付与（出勤率8割以上を前提） */
-export function autoGrants(hireDate, weeklyDays, weeklyHours, until) {
+/** 入社日から until までに発生する付与（出勤率8割以上を前提）。policy は会社設定（leaveMode など） */
+export function autoGrants(hireDate, weeklyDays, weeklyHours, until, policy) {
   if (!hireDate) return [];
   const out = [];
+  if (policy && policy.leaveMode === 'fixed') {
+    const mm = pad(policy.leaveGrantMonth || 7), dd = pad(Math.min(28, policy.leaveGrantDay || 1));
+    let first = `${hireDate.slice(0, 4)}-${mm}-${dd}`;
+    if (first < hireDate) first = `${+hireDate.slice(0, 4) + 1}-${mm}-${dd}`;
+    // 法律の最低限：入社6か月までに会社の付与日が来ない人には、6か月の時点で法定の日数を付与する
+    const legal = addMonths(hireDate, 6);
+    if (legal < first && legal <= until) out.push({ date: legal, days: grantDaysFor(weeklyDays, weeklyHours, 0), legal: true });
+    for (let date = first, i = 0; date <= until && i < 60; date = addYears(date, 1), i++) out.push({ date, days: Number(policy.leaveGrantDays) || 20 });
+    return out;
+  }
   for (let i = 0; i < 60; i++) {
     const date = addMonths(hireDate, 6 + 12 * i);
     if (date > until) break;
@@ -170,9 +186,9 @@ export function autoGrants(hireDate, weeklyDays, weeklyHours, until) {
 }
 
 /** 付与と取得から残日数を出す（古い付与分から消化、2年で時効） */
-export function leaveLedger({ grants = [], leaves = [], dailyHours = 8, today = jstDate() }) {
+export function leaveLedger({ grants = [], leaves = [], dailyHours = 8, today = jstDate(), expireMonths = 24 }) {
   const gs = grants.filter(g => !g.deleted)
-    .map(g => ({ ...g, expires: addYears(g.date, 2), used: 0 }))
+    .map(g => ({ ...g, expires: addMonths(g.date, Number(expireMonths) || 24), used: 0 }))
     .sort((a, b) => a.date.localeCompare(b.date));
   const uses = leaves.filter(l => l.kind === 'paid' && !l.deleted).sort((a, b) => a.date.localeCompare(b.date));
   const uncovered = [];
@@ -194,7 +210,7 @@ export function leaveLedger({ grants = [], leaves = [], dailyHours = 8, today = 
 }
 
 /** 年5日の取得義務の進み具合（10日以上の付与ごと） */
-export function fiveDayStatus({ grants = [], leaves = [], today = jstDate() }) {
+export function fiveDayStatus({ grants = [], leaves = [], today = jstDate(), warnMonths = 3 }) {
   const out = [];
   for (const g of grants.filter(x => !x.deleted && x.days >= 10).sort((a, b) => a.date.localeCompare(b.date))) {
     const end = addYears(g.date, 1);
@@ -204,7 +220,8 @@ export function fiveDayStatus({ grants = [], leaves = [], today = jstDate() }) {
       .reduce((n, l) => n + leaveDays(l), 0);
     const need = Math.max(0, 5 - taken);
     const daysLeft = daysBetween(today, end);
-    const state = need === 0 ? 'ok' : daysLeft <= 0 ? 'violated' : daysLeft <= 30 ? 'danger' : daysLeft <= 90 ? 'warn' : 'progress';
+    const warnFrom = addMonths(end, -(Number(warnMonths) || 3));
+    const state = need === 0 ? 'ok' : daysLeft <= 0 ? 'violated' : daysLeft <= 30 ? 'danger' : today >= warnFrom ? 'warn' : 'progress';
     out.push({ grantDate: g.date, windowEnd: end, taken, need, daysLeft, state });
   }
   return out;
@@ -329,12 +346,14 @@ export function computeAlerts({ user = {}, days = [], leaves = [], grants = [], 
   if (shortRest.length) out.push(A('info', 'interval', `勤務の間隔が${s.intervalHours}時間未満の日があります`, `${shortRest.map(d => d.slice(5).replace('-', '/')).join('・')}（勤務間インターバルは努力義務です）`));
 
   // 有給
-  for (const f of fiveDayStatus({ grants, leaves, today })) {
-    const range = `${f.grantDate.replace(/-/g, '/')}〜${addDays(f.windowEnd, -1).replace(/-/g, '/')}`;
+  for (const f of fiveDayStatus({ grants, leaves, today, warnMonths: s.fiveDayWarnMonths })) {
+    const last = addDays(f.windowEnd, -1);
+    const range = `${f.grantDate.replace(/-/g, '/')}〜${last.replace(/-/g, '/')}`;
+    const by = `${+last.slice(5, 7)}/${+last.slice(8)}`;
     if (f.state === 'violated') out.push(A('danger', 'paid5', '年5日の有給取得ができていません', `${range} の取得は ${f.taken}日。義務の5日に足りません。`));
-    else if (f.state === 'danger' || f.state === 'warn') out.push(A(f.state, 'paid5', `年5日の有給取得まであと${f.need}日`, `${range}（残り${f.daysLeft}日）で取得 ${f.taken}日。期限までに取得させてください。`));
+    else if (f.state === 'danger' || f.state === 'warn') out.push(A(f.state, 'paid5', `${by}までに有給をあと${f.need}日取ってください（年5日の取得義務）`, `${range} の取得は ${f.taken}日（期限まで残り${f.daysLeft}日）。`));
   }
-  const ledger = leaveLedger({ grants, leaves, dailyHours: Number(user.dailyHours) || s.stdHoursPerDay, today });
+  const ledger = leaveLedger({ grants, leaves, dailyHours: Number(user.dailyHours) || s.stdHoursPerDay, today, expireMonths: s.leaveExpireMonths });
   for (const g of ledger.grants) {
     if (g.state !== 'active' || g.remaining <= 0) continue;
     const left = daysBetween(today, g.expires);

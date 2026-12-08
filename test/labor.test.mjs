@@ -57,6 +57,28 @@ t('有給の付与日数（法定の表）', () => {
   const g = L.autoGrants('2024-04-01', 5, 40, '2026-12-05');
   assert.deepEqual(g, [{ date: '2024-10-01', days: 10 }, { date: '2025-10-01', days: 11 }, { date: '2026-10-01', days: 12 }]);
 });
+t('会社の定め：毎年7/1に全員20日・入社6か月までに付与日が来ない人は法定の付与を先に', () => {
+  const P = { leaveMode: 'fixed', leaveGrantMonth: 7, leaveGrantDay: 1, leaveGrantDays: 20 };
+  assert.deepEqual(L.autoGrants('2024-04-01', 5, 40, '2026-12-08', P), [{ date: '2024-07-01', days: 20 }, { date: '2025-07-01', days: 20 }, { date: '2026-07-01', days: 20 }]);
+  // 8月入社：次の7/1は11か月後なので、入社6か月（2月）で法定10日 → 7/1に20日
+  assert.deepEqual(L.autoGrants('2025-08-01', 5, 40, '2026-12-08', P), [{ date: '2026-02-01', days: 10, legal: true }, { date: '2026-07-01', days: 20 }]);
+  assert.deepEqual(L.autoGrants('2026-07-01', 5, 40, '2026-12-08', P), [{ date: '2026-07-01', days: 20 }]);
+});
+t('年5日：期限（6月末）の4か月前＝3月からアラート', () => {
+  const grants = [{ date: '2026-07-01', days: 20 }];
+  const leaves = [{ date: '2026-08-10', kind: 'paid', unit: 'full' }, { date: '2026-09-01', kind: 'paid', unit: 'full' }];
+  assert.equal(L.fiveDayStatus({ grants, leaves, today: '2027-02-28', warnMonths: 4 })[0].state, 'progress');
+  const m = L.fiveDayStatus({ grants, leaves, today: '2027-03-01', warnMonths: 4 })[0];
+  assert.equal(m.state, 'warn'); assert.equal(m.need, 3);
+  assert.equal(L.fiveDayStatus({ grants, leaves, today: '2027-06-05', warnMonths: 4 })[0].state, 'danger');
+  const a = L.computeAlerts({ grants, leaves, settings: { fiveDayWarnMonths: 4 }, now: Date.parse('2027-03-02T03:00:00Z') });
+  assert.equal(a.find(x => x.code === 'paid5').title, '6/30までに有給をあと3日取ってください（年5日の取得義務）');
+});
+t('有給の消える期間（24か月）', () => {
+  const r = L.leaveLedger({ grants: [{ date: '2024-07-01', days: 20 }], leaves: [], today: '2026-06-30', expireMonths: 24 });
+  assert.equal(r.balance, 20);
+  assert.equal(L.leaveLedger({ grants: [{ date: '2024-07-01', days: 20 }], leaves: [], today: '2026-07-01', expireMonths: 24 }).balance, 0);
+});
 t('有給の残日数：古い付与から使い、2年で時効', () => {
   const grants = [{ date: '2024-10-01', days: 10 }, { date: '2025-10-01', days: 11 }];
   const leaves = [
