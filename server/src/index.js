@@ -39,7 +39,8 @@ const userOut = (u, full) => {
   const base = { id: u.id, name: u.name, role: u.role, active: !!u.active };
   return full ? { ...base, email: u.email, hireDate: u.hire_date, weeklyDays: u.weekly_days, weeklyHours: u.weekly_hours, dailyHours: u.daily_hours } : base;
 };
-const dayOut = r => ({ userId: r.user_id, date: r.date, in: r.clock_in, out: r.clock_out, breaks: JSON.parse(r.breaks || '[]'), note: r.note, updatedBy: r.updated_by, updatedAt: r.updated_at, manual: !!r.manual });
+const dayOut = r => ({ userId: r.user_id, date: r.date, in: r.clock_in, out: r.clock_out, breaks: JSON.parse(r.breaks || '[]'), note: r.note, updatedBy: r.updated_by, updatedAt: r.updated_at, manual: r.manual === 1, imported: r.manual === 2 });
+const holOut = r => ({ userId: r.user_id, date: r.date, kind: r.kind, note: r.note, updatedBy: r.updated_by, updatedAt: r.updated_at });
 const leaveOut = r => ({ id: r.id, userId: r.user_id, date: r.date, kind: r.kind, unit: r.unit, hours: r.hours, requestId: r.request_id });
 const grantOut = r => ({ id: r.id, userId: r.user_id, date: r.grant_date, days: r.days, source: r.source, note: r.note, deleted: !!r.deleted });
 const reqOut = r => ({ id: r.id, userId: r.user_id, type: r.type, date: r.date, payload: JSON.parse(r.payload || '{}'), reason: r.reason, status: r.status, decidedBy: r.decided_by, decidedAt: r.decided_at, comment: r.comment, createdAt: r.created_at });
@@ -80,6 +81,7 @@ async function migrate(db) {
     db.prepare('CREATE INDEX IF NOT EXISTS todo_projects_seq ON todo_projects(user_id, seq)'),
     db.prepare('CREATE INDEX IF NOT EXISTS todo_tasks_seq ON todo_tasks(user_id, seq)'),
     db.prepare('CREATE INDEX IF NOT EXISTS todo_memos_seq ON todo_memos(user_id, seq)'),
+    db.prepare(`CREATE TABLE IF NOT EXISTS user_holidays (user_id TEXT NOT NULL, date TEXT NOT NULL, kind TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', updated_by TEXT, updated_at TEXT NOT NULL, PRIMARY KEY (user_id, date))`),
     db.prepare(`CREATE TABLE IF NOT EXISTS todo_images (key TEXT NOT NULL, part INTEGER NOT NULL, user_id TEXT NOT NULL, type TEXT NOT NULL, data BLOB NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (key, part))`)
   ]);
   migrated = true;
@@ -338,7 +340,7 @@ async function handle(req, env) {
     return json({ day });
   }
   if (path === '/api/overview' && method === 'GET') {
-    const from = DATE.test(q('from') || '') ? q('from') : addDays(jstDate(), -400);
+    const from = DATE.test(q('from') || '') ? q('from') : addDays(jstDate(), -800);
     const who = q('user') || 'me';
     let users;
     if (who === 'all') { requireAdmin(me); users = await all(db, 'SELECT * FROM users WHERE active = 1 ORDER BY created_at'); }
@@ -347,6 +349,7 @@ async function handle(req, env) {
     await ensureAutoGrants(db, users);
     const ids = users.map(u => u.id);
     const ph = ids.map(() => '?').join(',') || "''";
+    const hols = await all(db, `SELECT * FROM user_holidays WHERE user_id IN (${ph}) AND date >= ?`, ...ids, from);
     const [days, leaves, grants, reqs] = await Promise.all([
       all(db, `SELECT * FROM days WHERE user_id IN (${ph}) AND date >= ? ORDER BY date`, ...ids, from),
       all(db, `SELECT * FROM leaves WHERE user_id IN (${ph}) AND deleted = 0 ORDER BY date`, ...ids),
@@ -355,7 +358,7 @@ async function handle(req, env) {
     ]);
     return json({
       users: users.map(u => userOut(u, true)), settings,
-      days: days.map(dayOut), leaves: leaves.map(leaveOut), grants: grants.map(grantOut), requests: reqs.map(reqOut),
+      days: days.map(dayOut), leaves: leaves.map(leaveOut), grants: grants.map(grantOut), requests: reqs.map(reqOut), holidays: hols.map(holOut),
       serverTime: nowIso()
     });
   }
@@ -399,6 +402,66 @@ async function handle(req, env) {
       await audit(db, me.id, r.user_id, r.date, b.approve ? 'request.approve' : 'request.reject', { requestId: r.id, type: r.type });
     }
     return json({ request: reqOut(await one(db, 'SELECT * FROM requests WHERE id = ?', r.id)) });
+  }
+
+  // 休日の設定（振替休日など）。社員は自分の分を承認なしで、過去も未来も設定できる。管理者はだれの分でも
+  if ((m = path.match(/^\/api\/(?:holidays|admin\/holidays\/([\w-]+))\/(\d{4}-\d{2}-\d{2})$/)) && method === 'PUT') {
+    const target = m[1] ? (requireAdmin(me), m[1]) : me.id;
+    const date = m[2], today = jstDate();
+    if (date < addDays(today, -800) || date > addDays(today, 400)) fail(400, '設定できるのは2年前から1年先までです');
+    const b = await body();
+    if (b.kind == null) await run(db, 'DELETE FROM user_holidays WHERE user_id = ? AND date = ?', target, date);
+    else {
+      if (!['off', 'work'].includes(b.kind)) fail(400, '休日の種類が正しくありません');
+      await run(db, `INSERT INTO user_holidays (user_id, date, kind, note, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(user_id, date) DO UPDATE SET kind = excluded.kind, note = excluded.note, updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
+        target, date, b.kind, String(b.note || '').slice(0, 40), me.id, nowIso());
+    }
+    await audit(db, me.id, target, date, 'holiday.' + (b.kind || 'clear'), { note: b.note || '' });
+    const row = await one(db, 'SELECT * FROM user_holidays WHERE user_id = ? AND date = ?', target, date);
+    return json({ holiday: row ? holOut(row) : null });
+  }
+
+  // これまでの勤怠表（Excel）の取り込み。アプリにすでに記録がある日は上書きしない
+  if (path === '/api/admin/import' && method === 'POST') {
+    requireAdmin(me);
+    const b = await body();
+    const user = await one(db, 'SELECT * FROM users WHERE id = ?', b.userId);
+    if (!user) fail(404, '社員が見つかりません');
+    const today = jstDate();
+    const days = (Array.isArray(b.days) ? b.days : []).filter(d => DATE.test(d.date || '') && d.date < today).slice(0, 3000);
+    const leaves = (Array.isArray(b.leaves) ? b.leaves : []).filter(d => DATE.test(d.date || '') && d.date < today).slice(0, 1000);
+    const hols = (Array.isArray(b.holidays) ? b.holidays : []).filter(d => DATE.test(d.date || '') && ['off', 'work'].includes(d.kind)).slice(0, 2000);
+    const haveDays = new Set((await all(db, 'SELECT date FROM days WHERE user_id = ?', user.id)).map(r => r.date));
+    const haveLeaves = new Set((await all(db, 'SELECT date FROM leaves WHERE user_id = ? AND deleted = 0', user.id)).map(r => r.date));
+    const haveHols = new Set((await all(db, 'SELECT date FROM user_holidays WHERE user_id = ?', user.id)).map(r => r.date));
+    const res = { days: 0, leaves: 0, holidays: 0, skipped: 0, errors: [] };
+    const stmts = [];
+    const now = nowIso();
+    for (const d of days) {
+      if (haveDays.has(d.date)) { res.skipped++; continue; }
+      let v;
+      try { v = validDayPayload(d.date, d); } catch (e) { res.errors.push(`${d.date}：${e.message}`); continue; }
+      stmts.push(db.prepare('INSERT INTO days (user_id, date, clock_in, clock_out, breaks, note, updated_by, updated_at, manual) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 2)').bind(user.id, d.date, v.in, v.out, JSON.stringify(v.breaks), v.note, me.id, now));
+      res.days++;
+    }
+    for (const l of leaves) {
+      if (haveLeaves.has(l.date)) { res.skipped++; continue; }
+      let v;
+      try { v = validLeave(l); } catch (e) { res.errors.push(`${l.date}：${e.message}`); continue; }
+      stmts.push(db.prepare('INSERT INTO leaves (id, user_id, date, kind, unit, hours, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(uid(), user.id, l.date, v.kind, v.unit, v.hours, me.id, now));
+      res.leaves++;
+    }
+    for (const h of hols) {
+      if (haveHols.has(h.date)) { res.skipped++; continue; }
+      stmts.push(db.prepare('INSERT INTO user_holidays (user_id, date, kind, note, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?)').bind(user.id, h.date, h.kind, String(h.note || '').slice(0, 40), me.id, now));
+      res.holidays++;
+    }
+    if (!b.dryRun) {
+      for (let i = 0; i < stmts.length; i += 100) await db.batch(stmts.slice(i, i + 100));
+      await audit(db, me.id, user.id, null, 'import', { days: res.days, leaves: res.leaves, holidays: res.holidays, skipped: res.skipped, file: String(b.fileName || '').slice(0, 120) });
+    }
+    return json({ ...res, dryRun: !!b.dryRun });
   }
 
   // 社員が自分の出退勤・休憩を直す（会社設定で許可しているとき。直近35日まで。変更は記録に残る）

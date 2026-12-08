@@ -6,6 +6,7 @@ const { MailManager } = require('./core/manager');
 const { GoogleCalendar } = require('./core/google');
 const { TodoClient } = require('./core/todo');
 const { BizClient } = require('./core/biz');
+const { readKintaiFile } = require('./core/kintai-file');
 const { latestRelease } = require('./core/update');
 
 const EXPORT_KIND = 'bullshitjobs-settings';
@@ -108,6 +109,7 @@ function createService(env) {
     'todo:disconnect': () => todo.disconnect(),
     'todo:useCompany': () => todo.useCompany(),
     'biz:shareGoogle': () => biz.shareGoogle(gcal),
+    'biz:readKintai': file => readKintaiFile(file),
     'gcal:useCompany': () => biz.pullGoogle(gcal),
     'biz:status': () => biz.status(),
     'biz:check': url => biz.check(url),

@@ -230,6 +230,41 @@ await t('Googleカレンダー：管理者が預けた設定を社員が受け�
   assert.equal((await api('GET', '/api/google-client/status', null, C)).data.shared, true);
   assert.equal((await api('DELETE', '/api/admin/google-client', null, A)).data.shared, false);
 });
+await t('休日の設定：社員は承認なしで過去も未来も・管理者は他人の分も', async () => {
+  const fut = addDays(today, 20), past = addDays(today, -30);
+  const r = await api('PUT', `/api/holidays/${fut}`, { kind: 'off', note: '振替休日' }, C);
+  assert.equal(r.status, 200); assert.equal(r.data.holiday.kind, 'off');
+  await api('PUT', `/api/holidays/${past}`, { kind: 'work', note: '出勤日' }, C);
+  const ov = await api('GET', '/api/overview', null, C);
+  assert.deepEqual(ov.data.holidays.map(h => h.kind).sort(), ['off', 'work']);
+  assert.equal((await api('PUT', `/api/holidays/${fut}`, { kind: 'nope' }, C)).status, 400);
+  assert.equal((await api('PUT', `/api/admin/holidays/${Cid}/${fut}`, { kind: null }, C)).status, 403);
+  assert.equal((await api('PUT', `/api/admin/holidays/${Cid}/${fut}`, { kind: null }, A)).data.holiday, null);
+  const au = await api('GET', `/api/admin/audit?user=${Cid}&date=${past}`, null, A);
+  assert.equal(au.data.audit[0].action, 'holiday.work');
+});
+await t('Excel の取り込み：下見→取り込み・記録がある日は飛ばす', async () => {
+  const d1 = addDays(today, -60), d2 = addDays(today, -59), d3 = addDays(today, -4); // d3 はすでにアプリに記録あり
+  const payload = { userId: Cid, fileName: 'test.xlsx',
+    days: [{ date: d1, in: isoAt(d1, '10:00'), out: isoAt(d1, '19:00'), breaks: [{ s: isoAt(d1, '14:00'), e: isoAt(d1, '15:00') }], note: '' },
+           { date: d3, in: isoAt(d3, '10:00'), out: isoAt(d3, '19:00'), breaks: [] },
+           { date: d2, in: isoAt(d2, '19:00'), out: isoAt(d2, '10:00'), breaks: [] }],
+    leaves: [{ date: addDays(today, -58), kind: 'special', unit: 'full' }],
+    holidays: [{ date: addDays(today, -57), kind: 'off', note: '公休' }] };
+  assert.equal((await api('POST', '/api/admin/import', payload, C)).status, 403);
+  const dry = await api('POST', '/api/admin/import', { ...payload, dryRun: true }, A);
+  assert.equal(dry.data.days, 1); assert.equal(dry.data.skipped, 1); assert.equal(dry.data.errors.length, 1);
+  let ov = await api('GET', `/api/overview?user=${Cid}`, null, A);
+  assert.ok(!ov.data.days.some(d => d.date === d1)); // 下見では入らない
+  const r = await api('POST', '/api/admin/import', payload, A);
+  assert.equal(r.data.days, 1); assert.equal(r.data.leaves, 1); assert.equal(r.data.holidays, 1);
+  ov = await api('GET', `/api/overview?user=${Cid}`, null, A);
+  const day = ov.data.days.find(d => d.date === d1);
+  assert.equal(day.imported, true); assert.equal(day.manual, false);
+  assert.ok(ov.data.holidays.some(h => h.date === addDays(today, -57)));
+  const again = await api('POST', '/api/admin/import', payload, A);
+  assert.equal(again.data.days, 0); // 2回目は全部飛ばす
+});
 await t('設定の保存・おかしな値は断る', async () => {
   const r = await api('PUT', '/api/admin/settings', { specialClause: true, legalHolidayDow: 6, holidays: [{ date: '2026-12-29', name: '年末休業' }] }, A);
   assert.equal(r.data.settings.specialClause, true); assert.equal(r.data.settings.holidays.length, 1);

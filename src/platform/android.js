@@ -197,7 +197,8 @@ export async function installAndroidBridge() {
       setup: (url, info) => call('biz:setup', url, info),
       join: (url, code) => call('biz:join', url, code),
       disconnect: () => call('biz:disconnect'),
-      shareGoogle: () => call('biz:shareGoogle')
+      shareGoogle: () => call('biz:shareGoogle'),
+      readKintai: file => call('biz:readKintai', file)
     },
     gcal: {
       status: () => call('gcal:status'),

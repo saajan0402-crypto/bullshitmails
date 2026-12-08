@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import * as L from './labor.js';
 import { biz, downloadCsv, DOW, setMe } from './api.js';
-import { MemberDialog, InviteDialog, ConfirmDialog } from './BizDialogs.jsx';
+import { MemberDialog, InviteDialog, ConfirmDialog, ImportDialog } from './BizDialogs.jsx';
+import { buildImport } from './importKintai.js';
 import { Stat, MonthPicker } from './ui.jsx';
 
 const LEVEL = { danger: '要対応', warn: '注意', info: 'お知らせ' };
@@ -63,7 +64,7 @@ export function MonthTab({ ctx, now, open, mobile }) {
   const today = L.jstDate(now);
   const rows = ctx.staff.map(u => {
     const p = ctx.per[u.id];
-    const s = L.monthSummary({ user: u, days: p.days, leaves: p.leaves, settings: ctx.settings, ym, now });
+    const s = L.monthSummary({ user: u, days: p.days, leaves: p.leaves, holidays: p.holidays, settings: ctx.settings, ym, now });
     const ledger = L.leaveLedger({ grants: p.grants, leaves: p.leaves, dailyHours: u.dailyHours || ctx.settings.stdHoursPerDay, today });
     return { u, s, balance: ledger.balance };
   });
@@ -146,6 +147,20 @@ export function MembersTab({ ctx, myId, setDialog, showToast, act }) {
   const invite = async u => {
     try { const r = await biz('POST', `/api/admin/users/${u.id}/invite`); setDialog(<InviteDialog member={u} invite={r} onClose={() => setDialog(null)} />); } catch (e) { showToast(e.message); }
   };
+  // これまでの勤怠表（Excel）を取り込む
+  const importFor = async u => {
+    try {
+      const files = await window.bsm.pickFiles();
+      if (!files || !files.length) return;
+      const f = files[0];
+      const parsed = await window.bsm.biz.readKintai(f.path ? { path: f.path } : { base64: f.base64 });
+      const built = buildImport(parsed.rows, ctx.settings, L.jstDate());
+      const payload = { userId: u.id, days: built.days, leaves: built.leaves, holidays: built.holidays, fileName: f.name };
+      const dry = await biz('POST', '/api/admin/import', { ...payload, dryRun: true });
+      setDialog(<ImportDialog member={u} fileName={f.name} built={built} dry={dry} onClose={() => setDialog(null)}
+        onOk={async () => { const r = await biz('POST', '/api/admin/import', payload); showToast(`取り込みました：勤務${r.days}日・休暇${r.leaves}件・休日の設定${r.holidays}日`); await act.reload(); }} />);
+    } catch (e) { showToast(e.message); }
+  };
   const showDevices = async u => {
     try { const r = await biz('GET', `/api/admin/users/${u.id}/devices`); setDevices(d => ({ ...d, [u.id]: r.devices })); } catch (e) { showToast(e.message); }
   };
@@ -164,6 +179,7 @@ export function MembersTab({ ctx, myId, setDialog, showToast, act }) {
               <small>{u.role === 'admin' ? '管理者（勤怠・有給の対象外）' : `入社 ${u.hireDate ? u.hireDate.replace(/-/g, '/') : '未登録'} ・ 週${u.weeklyDays}日/${u.weeklyHours}時間${u.dailyHours ? ` ・ 1日${u.dailyHours}時間` : ''}`}{u.email ? ` ・ ${u.email}` : ''}</small>
             </div>
             <div className="bz-mem-btns">
+              {u.active && u.role !== 'admin' && <button className="btn" onClick={() => importFor(u)}>Excel取り込み</button>}
               {u.active && <button className="btn" onClick={() => invite(u)}>招待コード</button>}
               <button className="btn" onClick={() => showDevices(u)}>端末</button>
               <button className="btn" onClick={() => setDialog(<MemberDialog member={u} onClose={() => setDialog(null)} onSubmit={f => save(u, f)} />)}>編集</button>

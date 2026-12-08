@@ -74,15 +74,22 @@ export function jpHolidays(year) {
   for (const d of base) if (dowOf(d) === 0) { let n = addDays(d, 1); while (h[n]) n = addDays(n, 1); if (n.startsWith(String(year))) h[n] = '振替休日'; }
   return (holidayCache[year] = h);
 }
-export function holidayName(date, settings) {
+// 社員ごとの休日の設定（振替休日など）：{ date, kind: 'off'（休日にする） | 'work'（出勤日にする）, note }
+export const holidayMap = list => { const m = {}; for (const h of list || []) m[h.date] = h; return m; };
+
+export function holidayName(date, settings, hol) {
   const s = withDefaults(settings);
+  const own = hol && hol[date];
+  if (own) return own.kind === 'off' ? (own.note || '休日') : null;
   const c = (s.holidays || []).find(x => x.date === date);
   if (c) return c.name || '会社の休日';
   if (s.useJpHolidays) return jpHolidays(+date.slice(0, 4))[date] || null;
   return null;
 }
-export function isWorkday(date, settings) {
+export function isWorkday(date, settings, hol) {
   const s = withDefaults(settings);
+  const own = hol && hol[date];
+  if (own) return own.kind === 'work';
   if (holidayName(date, s)) return false;
   return s.workDows.includes(dowOf(date));
 }
@@ -204,18 +211,19 @@ export function fiveDayStatus({ grants = [], leaves = [], today = jstDate() }) {
 }
 
 // ---------- 月のまとめ（フレックス・清算期間1か月） ----------
-export function monthSummary({ user = {}, days = [], leaves = [], settings, ym, now = Date.now() }) {
+export function monthSummary({ user = {}, days = [], leaves = [], holidays = [], settings, ym, now = Date.now() }) {
   const s = withDefaults(settings);
   const today = jstDate(now);
   const daily = Number(user.dailyHours) || s.stdHoursPerDay;
   // 週の所定日数が会社の所定労働日より少ない人（パートなど）は、所定日数をその割合で数える
   const factor = Math.min(1, (Number(user.weeklyDays) || s.workDows.length) / Math.max(1, s.workDows.length));
+  const hol = holidayMap(holidays);
   const byDate = {};
   for (const d of days) if (d.date.startsWith(ym)) byDate[d.date] = d;
   let actual = 0, holiday = 0, night = 0, workDays = 0, scheduledDays = 0, remainingSched = 0, creditMin = 0, paidDays = 0, schedToDate = 0;
   const breakShort = [], missingOut = [], rows = [];
   for (const date of monthDates(ym)) {
-    const wd = isWorkday(date, s);
+    const wd = isWorkday(date, s, hol);
     const d = byDate[date];
     const w = d ? dayWork(d, { now, legalHolidayDow: s.legalHolidayDow }) : null;
     const dl = leaves.filter(l => l.date === date && !l.deleted);
@@ -228,7 +236,7 @@ export function monthSummary({ user = {}, days = [], leaves = [], settings, ym, 
       if (w.stale) missingOut.push(date);
     }
     for (const l of dl) { const ld = leaveDays(l, daily); creditMin += ld * daily * 60; if (l.kind === 'paid') paidDays += ld; }
-    rows.push({ date, workday: wd, holiday: holidayName(date, s), day: d || null, work: w, leaves: dl });
+    rows.push({ date, workday: wd, holiday: holidayName(date, s, hol), own: hol[date] || null, day: d || null, work: w, leaves: dl });
   }
   const frameMin = Math.floor(40 * 60 * daysInMonth(ym) / 7);
   const scheduledDaysUser = Math.round(scheduledDays * factor * 10) / 10;
@@ -259,12 +267,12 @@ export function agreementMonths(ym, startMonth = 4) {
 const A = (level, code, title, detail, extra) => ({ level, code, title, detail, ...extra });
 
 /** 1人分のアラート。days/leaves は少なくとも直近12か月分を渡す */
-export function computeAlerts({ user = {}, days = [], leaves = [], grants = [], settings, now = Date.now() }) {
+export function computeAlerts({ user = {}, days = [], leaves = [], grants = [], holidays = [], settings, now = Date.now() }) {
   const s = withDefaults(settings);
   const today = jstDate(now), ym = today.slice(0, 7);
   const out = [];
   const months = Array.from({ length: 12 }, (_, i) => addYm(ym, i - 11));
-  const sums = Object.fromEntries(months.map(m => [m, monthSummary({ user, days, leaves, settings: s, ym: m, now })]));
+  const sums = Object.fromEntries(months.map(m => [m, monthSummary({ user, days, leaves, holidays, settings: s, ym: m, now })]));
   const cur = sums[ym];
   const h = m => Math.round(m / 6) / 10;
 

@@ -4,7 +4,7 @@ import { TimecardLoader, ChartLoader } from '../components/Loader.jsx';
 import { biz, useBizSession, downloadCsv, refreshSession } from './api.js';
 import BizSetup from './BizSetup.jsx';
 import * as L from './labor.js';
-import { DayDialog, LeaveDialog, GrantDialog, ConfirmDialog, dateLabel } from './BizDialogs.jsx';
+import { DayDialog, LeaveDialog, GrantDialog, ConfirmDialog, HolidayDialog, dateLabel } from './BizDialogs.jsx';
 import { TeamTab, MonthTab, AlertsTab, MembersTab, CompanyTab, AlertList } from './TimecardsAdmin.jsx';
 import { Stat, MonthPicker } from './ui.jsx';
 import './biz.css';
@@ -71,8 +71,8 @@ function Timecards({ me, mobile, theme, onTheme, showToast }) {
     if (!data) return null;
     const settings = L.withDefaults(data.settings);
     const per = {};
-    for (const u of data.users) per[u.id] = { user: u, days: [], leaves: [], grants: [], requests: [] };
-    for (const [k, list] of [['days', data.days], ['leaves', data.leaves], ['grants', data.grants], ['requests', data.requests]]) {
+    for (const u of data.users) per[u.id] = { user: u, days: [], leaves: [], grants: [], requests: [], holidays: [] };
+    for (const [k, list] of [['days', data.days], ['leaves', data.leaves], ['grants', data.grants], ['requests', data.requests], ['holidays', data.holidays || []]]) {
       for (const x of list) if (per[x.userId]) per[x.userId][k].push(x);
     }
     const staff = data.users.filter(u => u.role !== 'admin' && u.active);
@@ -102,6 +102,11 @@ function Timecards({ me, mobile, theme, onTheme, showToast }) {
     leave: (userId, f) => admin
       ? run(() => biz('POST', '/api/admin/leaves', { userId, ...f }), '休暇を登録しました')
       : run(() => biz('POST', '/api/requests', { type: 'leave', date: f.date, payload: { kind: f.kind, unit: f.unit, hours: f.hours }, reason: f.reason }), '休暇を申請しました'),
+    setHoliday: async (userId, date, kind, note) => {
+      // すぐ画面に出してから送る（承認はいらない）
+      setData(d => ({ ...d, holidays: [...(d.holidays || []).filter(h => !(h.userId === userId && h.date === date)), ...(kind ? [{ userId, date, kind, note }] : [])] }));
+      try { await biz('PUT', userId === myId ? `/api/holidays/${date}` : `/api/admin/holidays/${userId}/${date}`, { kind, note }); } catch (e) { showToast(e.message); load(); }
+    },
     deleteLeave: id => run(() => biz('DELETE', `/api/admin/leaves/${id}`), '休暇を取り消しました'),
     grant: (userId, f) => run(() => biz('POST', '/api/admin/grants', { userId, ...f }), '有給を付与しました'),
     deleteGrant: id => run(() => biz('DELETE', `/api/admin/grants/${id}`), '付与を取り消しました'),
@@ -190,7 +195,7 @@ function HomeTab({ ctx, p, now, alerts, act, pending, goto, myId, mobile }) {
   const st = stateOf(p, now);
   const w = st.day ? L.dayWork(st.day, { now, legalHolidayDow: ctx.settings.legalHolidayDow }) : null;
   const ym = L.jstDate(now).slice(0, 7);
-  const sum = L.monthSummary({ user: p.user, days: p.days, leaves: p.leaves, settings: ctx.settings, ym, now });
+  const sum = L.monthSummary({ user: p.user, days: p.days, leaves: p.leaves, holidays: p.holidays, settings: ctx.settings, ym, now });
   const ledger = L.leaveLedger({ grants: p.grants, leaves: p.leaves, dailyHours: p.user.dailyHours || ctx.settings.stdHoursPerDay, today: L.jstDate(now) });
   const five = L.fiveDayStatus({ grants: p.grants, leaves: p.leaves, today: L.jstDate(now) }).filter(f => f.windowEnd > L.jstDate(now)).pop();
   const press = async kind => { setBusy(true); try { await act.punch(kind); } catch (e) { /* toast済み */ } finally { setBusy(false); } };
@@ -276,13 +281,17 @@ function HomeTab({ ctx, p, now, alerts, act, pending, goto, myId, mobile }) {
 
 function SheetTab({ ctx, p, now, admin, myId, act, setDialog, picker, mobile, userName }) {
   const [ym, setYm] = useState(L.jstDate(now).slice(0, 7));
-  const sum = L.monthSummary({ user: p.user, days: p.days, leaves: p.leaves, settings: ctx.settings, ym, now });
+  const sum = L.monthSummary({ user: p.user, days: p.days, leaves: p.leaves, holidays: p.holidays, settings: ctx.settings, ym, now });
   const today = L.jstDate(now);
   const pendingFix = new Set(p.requests.filter(r => r.type === 'fix' && r.status === 'pending').map(r => r.date));
   const canEdit = admin || p.user.id === myId;
+  const [holMode, setHolMode] = useState(false);
   const selfLimit = L.addDays(today, -35);
+  const openHoliday = row => setDialog(<HolidayDialog date={row.date} own={row.own} companyWork={L.isWorkday(row.date, ctx.settings)} companyName={L.holidayName(row.date, ctx.settings)}
+    onClose={() => setDialog(null)} onSave={(kind, note) => act.setHoliday(p.user.id, row.date, kind, note)} />);
   const modeFor = date => (admin ? 'admin' : ctx.settings.selfEdit && date >= selfLimit ? 'self' : 'request');
   const open = row => {
+    if (canEdit && holMode) return openHoliday(row);
     if (!canEdit || row.date > today) return;
     const mode = modeFor(row.date);
     setDialog(<DayDialog date={row.date} day={row.day} who={p.user.name} mode={mode} pending={pendingFix.has(row.date)}
@@ -309,8 +318,10 @@ function SheetTab({ ctx, p, now, admin, myId, act, setDialog, picker, mobile, us
         {picker}
         <MonthPicker ym={ym} setYm={setYm} />
         <div className="spacer" />
+        {canEdit && <button className={holMode ? 'btn-sticker' : 'btn'} aria-pressed={holMode} onClick={() => setHolMode(x => !x)}>{holMode ? '休日の設定を終わる' : '休日を設定'}</button>}
         <button className="btn" onClick={csv}>CSVで保存</button>
       </div>
+      {holMode && <div className="bz-note">休み（公休・振替休日・代休など）や、会社の休みの日に出勤する日を、日付を押して設定できます。過去も先の日もOK・承認はいりません。所定の日数と過不足の計算に反映されます。</div>}
       <div className="bz-stats wide card bz-panel">
         <Stat k="出勤日数" v={`${sum.workDays}日`} />
         <Stat k="実労働" v={L.fmtHM(sum.actualMin)} />
@@ -326,8 +337,8 @@ function SheetTab({ ctx, p, now, admin, myId, act, setDialog, picker, mobile, us
       {mobile ? (
         <div className="m-card bz-mlist">
           {sum.rows.map(r => (
-            <button key={r.date} className={'bz-mrow' + (r.workday ? '' : ' off') + (r.date === today ? ' today' : '')} onClick={() => open(r)} disabled={!canEdit || r.date > today}>
-              <span className="bz-mrow-d">{dateLabel(r.date)}{r.holiday && <small>{r.holiday}</small>}</span>
+            <button key={r.date} className={'bz-mrow' + (r.workday ? '' : ' off') + (r.date === today ? ' today' : '') + (holMode ? ' hol' : '')} onClick={() => open(r)} disabled={!canEdit || (r.date > today && !holMode)}>
+              <span className="bz-mrow-d">{dateLabel(r.date)}{r.holiday && <small>{r.holiday}</small>}{r.own && r.own.kind === 'work' && <small className="bz-own">出勤日</small>}</span>
               <span className="bz-mrow-t">
                 {r.day && r.day.in ? `${fmtT(r.day.in, r.date)}–${r.day.out ? fmtT(r.day.out, r.date) : (r.work && r.work.stale ? '打刻漏れ' : '勤務中')}` : r.leaves.length ? r.leaves.map(L.leaveLabel).join('・') : ''}
                 {r.work && r.work.breakShort && <span className="bz-flag">休憩不足</span>}
@@ -344,8 +355,8 @@ function SheetTab({ ctx, p, now, admin, myId, act, setDialog, picker, mobile, us
             <thead><tr><th>日付</th><th>出勤</th><th>退勤</th><th>休憩</th><th className="num">労働</th><th className="num">深夜</th><th>休暇・メモ</th><th /></tr></thead>
             <tbody>
               {sum.rows.map(r => (
-                <tr key={r.date} className={(r.workday ? '' : 'off ') + (r.date === today ? 'today ' : '') + (canEdit && r.date <= today ? 'click' : '')} onClick={() => open(r)}>
-                  <td className="bz-td-date">{dateLabel(r.date)}{r.holiday && <small>{r.holiday}</small>}</td>
+                <tr key={r.date} className={(r.workday ? '' : 'off ') + (r.date === today ? 'today ' : '') + (canEdit && (r.date <= today || holMode) ? 'click ' : '') + (holMode ? 'hol' : '')} onClick={() => open(r)}>
+                  <td className="bz-td-date">{dateLabel(r.date)}{r.holiday && <small className={r.own ? 'bz-own' : ''}>{r.holiday}</small>}{r.own && r.own.kind === 'work' && <small className="bz-own">出勤日</small>}</td>
                   <td>{r.day ? fmtT(r.day.in, r.date) : ''}</td>
                   <td>{r.day && r.day.in ? (r.day.out ? fmtT(r.day.out, r.date) : r.work && r.work.stale ? <span className="bz-flag">打刻漏れ</span> : <span className="bz-flag info">勤務中</span>) : ''}</td>
                   <td>{r.work && r.work.breakMin ? L.fmtHM(r.work.breakMin) : ''}{r.work && r.work.breakShort && <span className="bz-flag">不足</span>}</td>

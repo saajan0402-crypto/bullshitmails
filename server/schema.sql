@@ -132,3 +132,14 @@ CREATE TABLE IF NOT EXISTS project_entries (
   deleted INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS project_entries_project ON project_entries(project_id, date);
+
+-- 社員ごとの休日の設定（振替休日など）。off＝この日は休み、work＝会社の休みの日だけど出勤日
+CREATE TABLE IF NOT EXISTS user_holidays (
+  user_id TEXT NOT NULL,
+  date TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  note TEXT NOT NULL DEFAULT '',
+  updated_by TEXT,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, date)
+);

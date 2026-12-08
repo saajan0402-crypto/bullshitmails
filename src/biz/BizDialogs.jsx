@@ -226,3 +226,62 @@ export function ConfirmDialog({ title, body, okLabel = 'OK', danger, onClose, on
     </Dialog>
   );
 }
+
+/** 1日の休日の設定（承認なし）。いつも通り／休日／出勤日 */
+export function HolidayDialog({ date, own, companyWork, companyName, onClose, onSave }) {
+  const [kind, setKind] = useState(own ? own.kind : null);
+  const [note, setNote] = useState(own ? own.note : '');
+  const presetsOff = ['公休', '振替休日', '代休', '夏季休暇', '年末年始'];
+  const base = companyWork ? '会社の所定労働日' : `会社の休み${companyName ? `（${companyName}）` : ''}`;
+  const save = () => { onSave(kind, kind === 'off' ? (note || '休日') : kind === 'work' ? (note || '出勤日') : ''); onClose(); };
+  return (
+    <Dialog title={`${dateLabel(date)} の休日の設定`} sticker="休日" onClose={onClose} className="m-prompt"
+      sub={`この日はふだんは${base}です。`}
+      foot={<><button className="btn-ghost" onClick={onClose}>やめる</button><button className="btn-sticker" onClick={save}>保存</button></>}>
+      <div className="chips">
+        <button className={'chip' + (kind == null ? ' on' : '')} onClick={() => setKind(null)}>いつも通り</button>
+        <button className={'chip' + (kind === 'off' ? ' on' : '')} onClick={() => setKind('off')}>休日にする</button>
+        <button className={'chip' + (kind === 'work' ? ' on' : '')} onClick={() => setKind('work')}>出勤日にする</button>
+      </div>
+      {kind === 'off' && (
+        <div className="field"><label htmlFor="hd-note">休みの名前</label>
+          <div className="chips">{presetsOff.map(p => <button key={p} className={'chip' + (note === p ? ' on' : '')} onClick={() => setNote(p)}>{p}</button>)}</div>
+          <input id="hd-note" value={note} onChange={e => setNote(e.target.value)} placeholder="例：振替休日" /></div>
+      )}
+      {kind === 'work' && <div className="field"><label htmlFor="hd-note2">メモ（任意）</label><input id="hd-note2" value={note} onChange={e => setNote(e.target.value)} placeholder="例：振替出勤" /></div>}
+    </Dialog>
+  );
+}
+
+/** Excel の取り込みの確認 */
+export function ImportDialog({ member, fileName, built, dry, onClose, onOk }) {
+  const st = built.stats;
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const [showLeaves, setShowLeaves] = useState(false);
+  const fmt = d => (d ? d.replace(/-/g, '/') : '—');
+  return (
+    <Dialog title={`${member.name} さんの勤怠を取り込む`} sticker="Excel" wide onClose={onClose}
+      sub={`${fileName}（${fmt(st.from)}〜${fmt(st.to)}）。アプリにすでに記録がある日は上書きしません。`}
+      foot={<>{err && <span className="err">{err}</span>}<button className="btn-ghost" onClick={onClose}>やめる</button>
+        <button className="btn-sticker" disabled={busy || (dry.days + dry.leaves + dry.holidays === 0)} onClick={async () => { setBusy(true); setErr(''); try { await onOk(); onClose(); } catch (e) { setErr(e.message); setBusy(false); } }}>{busy ? '取り込んでいます…' : '取り込む'}</button></>}>
+      <div className="bz-stats wide">
+        <div className="bz-stat"><span className="bz-stat-k">勤務した日</span><span className="bz-stat-v">{dry.days}日</span></div>
+        <div className="bz-stat"><span className="bz-stat-k">有給</span><span className="bz-stat-v">{st.paidFull}日＋半休{st.paidHalf}</span></div>
+        <div className="bz-stat"><span className="bz-stat-k">特別休暇</span><span className="bz-stat-v">{st.special}日</span></div>
+        <div className="bz-stat"><span className="bz-stat-k">休日の設定</span><span className="bz-stat-v">{dry.holidays}日</span></div>
+        <div className="bz-stat"><span className="bz-stat-k">記録があるので飛ばす</span><span className="bz-stat-v">{dry.skipped}件</span></div>
+      </div>
+      <ul className="bz-import-notes">
+        <li>休憩は合計時間しか分からないため、勤務のまん中に1回分として入れます。</li>
+        <li>備考の「有給」→有給（全日）、「午前休・午後休」→有給（半休）、「誕生日」→特別休暇として入れます。<button className="linkish" onClick={() => setShowLeaves(x => !x)}>{showLeaves ? '閉じる' : '日付を見る'}</button></li>
+        {showLeaves && <li className="bz-muted">{built.leaves.map(l => `${fmt(l.date)} ${l.kind === 'special' ? '特別休暇' : l.unit === 'full' ? '有給' : l.unit === 'am' ? '午前半休' : '午後半休'}`).join('、')}</li>}
+        <li>会社の所定労働日に「公休・振替休日・代休・お盆休み」などとある日は、その人の休日にします（{st.off}日）。会社の休みの日に出勤している日は、その人の出勤日にします（{st.work}日）。</li>
+        {!member.hireDate && <li className="bz-warn">入社日が未登録です。有給の付与がないため、取り込んだ有給は「残日数を超えた取得」になります。先に「編集」で入社日を入れてください。</li>}
+      </ul>
+      {(built.warnings.length > 0 || dry.errors.length > 0) && (
+        <div className="bz-warn">確認してください：{[...built.warnings, ...dry.errors].join('、')}{built.warnings.some(w => w.includes('退勤')) && '（退勤のない日は「打刻漏れ」として出るので、勤務表で直せます）'}</div>
+      )}
+    </Dialog>
+  );
+}

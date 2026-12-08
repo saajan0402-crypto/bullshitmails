@@ -326,3 +326,11 @@ html.mobile .bz-dialog .grid2 { grid-template-columns: 1fr; }
 .td-company span { font-size: 13px; color: var(--text-2); line-height: 1.7; }
 .td-company.off { background: var(--surface-2); border-color: var(--line); }
 .td-alt { align-self: flex-start; font-size: 12.5px; }
+
+/* 休日の設定・取り込み */
+.bz-own { color: var(--bz-leave) !important; font-weight: 700; }
+.bz-table tr.hol td { cursor: pointer; }
+.bz-table tr.hol:hover td { background: var(--yellow-soft); }
+.bz-mrow.hol { cursor: pointer; }
+.bz-import-notes { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.8; display: flex; flex-direction: column; gap: 4px; }
+.bz-import-notes .linkish { margin-left: 8px; font-size: 12.5px; }
