@@ -206,6 +206,8 @@ export async function installAndroidBridge() {
       signIn: () => call('gcal:signIn'),
       cancelSignIn: () => call('gcal:cancelSignIn'),
       signOut: () => call('gcal:signOut'),
+      suggestGuests: (q, exclude) => call('contacts:suggest', q, exclude),
+      warmGuests: () => call('contacts:warm'),
       useCompany: () => call('gcal:useCompany'),
       calendars: () => call('gcal:calendars'),
       events: (ids, a, b) => call('gcal:events', ids, a, b),

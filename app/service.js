@@ -7,6 +7,7 @@ const { GoogleCalendar } = require('./core/google');
 const { TodoClient } = require('./core/todo');
 const { BizClient } = require('./core/biz');
 const { readKintaiFile } = require('./core/kintai-file');
+const { Contacts } = require('./core/contacts');
 const { latestRelease } = require('./core/update');
 
 const EXPORT_KIND = 'bullshitjobs-settings';
@@ -24,6 +25,7 @@ function createService(env) {
   const gcal = new GoogleCalendar(store, url => env.openExternal(url));
   const biz = new BizClient(store, env.platform === 'android' ? 'スマホ（Android）' : 'PC');
   const todo = new TodoClient(store, biz);
+  const contacts = new Contacts(store, gcal);
   const emit = (ch, data) => { try { env.emit(ch, data); } catch (e) { /* 画面がない */ } };
 
   gcal.on('status', s => emit('gcal-status', s));
@@ -91,6 +93,8 @@ function createService(env) {
     'gcal:cancelSignIn': () => { if (gcal.pendingAuth) gcal.pendingAuth.cancel(); return true; },
     'gcal:signOut': () => gcal.signOut(),
     'gcal:calendars': () => gcal.listCalendars(),
+    'contacts:suggest': (q, exclude) => contacts.suggest(q, exclude),
+    'contacts:warm': () => contacts.list().then(l => l.length),
     'gcal:events': async (ids, timeMin, timeMax) => {
       if (process.env.BSM_SLOW_CAL) await new Promise(r => setTimeout(r, Number(process.env.BSM_SLOW_CAL))); // テスト用
       return gcal.listEvents(ids, timeMin, timeMax);

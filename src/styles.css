@@ -580,3 +580,17 @@ body.resizing iframe { pointer-events: none; }
   .ch-bar { transform: none; } .tc-mark, .ch-arrow { opacity: 1; }
   .ck-pen { transform: translate(112px, 33px); }
 }
+
+/* ゲストの候補 */
+.guest-input { position: relative; }
+.guest-input input { width: 100%; }
+.guest-suggest { position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 30; list-style: none; margin: 0; padding: 6px; background: var(--surface); border: 1.5px solid var(--ink); border-radius: 12px; box-shadow: 4px 4px 0 var(--ink); max-height: 300px; overflow-y: auto; }
+.guest-suggest li { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 8px; cursor: pointer; }
+.guest-suggest li.on { background: var(--yellow-soft); }
+.guest-suggest .guest-suggest-head { font-size: 11px; color: var(--muted); cursor: default; padding: 4px 8px 2px; letter-spacing: 0.05em; }
+.guest-av { width: 30px; height: 30px; border-radius: 50%; background: var(--yellow); color: var(--ink-fixed); display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 13px; flex: none; }
+.guest-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.3; }
+.guest-txt b { font-size: 13.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.guest-txt small { font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.guest-tag { flex: none; font-size: 10.5px; color: var(--muted); background: var(--chip); border-radius: 4px; padding: 1px 6px; }
+.guest-chip .guest-mail { opacity: 0.6; margin-left: 2px; }

@@ -70,6 +70,8 @@ contextBridge.exposeInMainWorld('bsm', {
     signIn: () => call('gcal:signIn'),
     cancelSignIn: () => call('gcal:cancelSignIn'),
     signOut: () => call('gcal:signOut'),
+    suggestGuests: (q, exclude) => call('contacts:suggest', q, exclude),
+    warmGuests: () => call('contacts:warm'),
     useCompany: () => call('gcal:useCompany'),
     calendars: () => call('gcal:calendars'),
     events: (ids, timeMin, timeMax) => call('gcal:events', ids, timeMin, timeMax),

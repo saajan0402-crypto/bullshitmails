@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { descriptionParts, looksLikeHtml, firstUrl } from '../linkify.js';
 import { useBack } from '../back.js';
 import { IconX, IconTrash } from './Icons.jsx';
@@ -40,6 +40,8 @@ export default function EventDialog({ event, calendars, onClose, onSaved, onDele
   const set = patch => setF(x => ({ ...x, ...patch }));
   const writable = calendars.filter(c => c.writable);
   const statusOf = useMemo(() => Object.fromEntries((event.guests || []).map(g => [g.email, g.status])), [event]);
+  const [names, setNames] = useState(() => Object.fromEntries((event.guests || []).filter(g => g.name).map(g => [g.email, g.name])));
+  useEffect(() => { if (!readOnly && api.gcal.warmGuests) api.gcal.warmGuests().catch(() => {}); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   function addGuests(text) {
     const list = String(text).split(/[\s,、;]+/).map(x => x.trim()).filter(Boolean);
@@ -194,17 +196,16 @@ export default function EventDialog({ event, calendars, onClose, onSaved, onDele
             {f.guests.length > 0 && (
               <div className="guest-chips">
                 {f.guests.map(g => (
-                  <span key={g} className="guest-chip">
-                    {g}{statusOf[g] && <small>{STATUS[statusOf[g]] || statusOf[g]}</small>}
+                  <span key={g} className="guest-chip" title={g}>
+                    {names[g] ? <>{names[g]} <small className="guest-mail">{g}</small></> : g}{statusOf[g] && <small>{STATUS[statusOf[g]] || statusOf[g]}</small>}
                     {!readOnly && <button aria-label={`${g} を外す`} onClick={() => set({ guests: f.guests.filter(x => x !== g) })}><IconX size={12} /></button>}
                   </span>
                 ))}
               </div>
             )}
-            {!readOnly && <input id="ev-guest" value={guestInput} placeholder="メールアドレスを入れて Enter（複数はカンマ区切り）"
-              onChange={e => setGuestInput(e.target.value)}
-              onKeyDown={e => { if (e.key === 'Enter' && guestInput.trim()) { e.preventDefault(); addGuests(guestInput); } }}
-              onBlur={() => guestInput.trim() && addGuests(guestInput)} />}
+            {!readOnly && <GuestInput value={guestInput} onChange={setGuestInput} guests={f.guests}
+              onAddText={addGuests}
+              onPick={c => { set({ guests: [...new Set([...f.guests, c.email])] }); if (c.name) setNames(n => ({ ...n, [c.email]: c.name })); setGuestInput(''); setErr(''); }} />}
           </div>
 
           <div className="field">
@@ -240,6 +241,63 @@ export default function EventDialog({ event, calendars, onClose, onSaved, onDele
           </div>
         </>)}
       </div>
+    </div>
+  );
+}
+
+// ゲストの入力欄：打つと候補（過去の予定のゲスト・メールでやりとりした人）、空のときは「よく招待する人」
+function GuestInput({ value, onChange, guests, onAddText, onPick }) {
+  const [items, setItems] = useState([]);
+  const [open, setOpen] = useState(false);
+  const [hi, setHi] = useState(-1);
+  const seq = useRef(0);
+  const token = value.split(/[,、;]/).pop().trim();
+  useEffect(() => {
+    if (!open || !api.gcal.suggestGuests) return undefined;
+    const my = ++seq.current;
+    const t = setTimeout(async () => {
+      try { const r = await api.gcal.suggestGuests(token, guests); if (my === seq.current) { setItems(r || []); setHi(token && r && r.length ? 0 : -1); } } catch (e) { /* noop */ }
+    }, token ? 80 : 0);
+    return () => clearTimeout(t);
+  }, [token, open, guests.length]); // eslint-disable-line react-hooks/exhaustive-deps
+  const pick = c => {
+    const rest = value.split(/[,、;]/).slice(0, -1).join(',').trim();
+    if (rest) onAddText(rest);
+    onPick(c);
+    setHi(-1);
+  };
+  const show = open && items.length > 0;
+  return (
+    <div className="guest-input">
+      <input id="ev-guest" value={value} placeholder="名前かメールアドレスを入れる（候補から選べます）" autoComplete="off"
+        role="combobox" aria-expanded={show} aria-controls="guest-suggest" aria-autocomplete="list"
+        onFocus={() => setOpen(true)}
+        onChange={e => { onChange(e.target.value); setOpen(true); }}
+        onKeyDown={e => {
+          if (show && e.key === 'ArrowDown') { e.preventDefault(); setHi(h => (h + 1) % items.length); }
+          else if (show && e.key === 'ArrowUp') { e.preventDefault(); setHi(h => (h <= 0 ? items.length - 1 : h - 1)); }
+          else if ((e.key === 'Enter' || e.key === 'Tab') && show && hi >= 0) { e.preventDefault(); pick(items[hi]); }
+          else if (e.key === 'Enter' && value.trim()) { e.preventDefault(); onAddText(value); }
+          else if (e.key === 'Escape' && show) { e.preventDefault(); e.stopPropagation(); setOpen(false); }
+        }}
+        onBlur={() => setTimeout(() => {
+          setOpen(false);
+          // メールアドレスの形になっている分だけ入れる（途中まで打った名前は残しておく）
+          if (value.split(/[\s,、;]+/).some(x => EMAIL.test(x))) onAddText(value);
+        }, 150)} />
+      {show && (
+        <ul className="guest-suggest" id="guest-suggest" role="listbox">
+          {!token && <li className="guest-suggest-head">よく招待する人</li>}
+          {items.map((c, i) => (
+            <li key={c.email} role="option" aria-selected={i === hi} className={i === hi ? 'on' : ''}
+              onMouseDown={e => { e.preventDefault(); pick(c); }} onMouseEnter={() => setHi(i)}>
+              <span className="guest-av">{(c.name || c.email).slice(0, 1).toUpperCase()}</span>
+              <span className="guest-txt"><b>{c.name || c.email}</b>{c.name && <small>{c.email}</small>}</span>
+              {c.meetings > 0 && <span className="guest-tag">予定 {c.meetings}回</span>}
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }
