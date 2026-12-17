@@ -405,6 +405,15 @@ await t('Claude 連携：OAuth（登録・接続コード・PKCE・入れ替え�
   assert.equal((await tok({ grant_type: 'refresh_token', refresh_token: t2.refresh_token, client_id: reg.client_id })).status, 400);
   await api('DELETE', `/api/projects/${pid}`, null, A);
 });
+await t('確度：進行中・受注・完了は100%、失注は0%（見込みから進めても古い値が残らない）', async () => {
+  let r = await api('PUT', '/api/projects/prob-test', { name: '確度テスト', category: '広告事業', status: 'lead', probability: 50, months: [] }, B);
+  assert.equal(r.data.project.probability, 50);
+  r = await api('PUT', '/api/projects/prob-test', { ...r.data.project, status: 'active', probability: 50 }, B);
+  assert.equal(r.data.project.probability, 100);
+  r = await api('PUT', '/api/projects/prob-test', { ...r.data.project, status: 'lost' }, B);
+  assert.equal(r.data.project.probability, 0);
+  await api('DELETE', '/api/projects/prob-test', null, A);
+});
 await t('設定の保存・おかしな値は断る', async () => {
   const r = await api('PUT', '/api/admin/settings', { specialClause: true, legalHolidayDow: 6, holidays: [{ date: '2026-12-29', name: '年末休業' }] }, A);
   assert.equal(r.data.settings.specialClause, true); assert.equal(r.data.settings.holidays.length, 1);

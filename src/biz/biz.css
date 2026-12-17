@@ -366,3 +366,5 @@ html.mobile .bz-dialog .grid2 { grid-template-columns: 1fr; }
 .cc-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line); }
 .cc-row span { display: flex; flex-direction: column; }
 .cc-row small { color: var(--text-2); font-size: 12px; }
+.bz-matrix .bz-mx-cat { white-space: nowrap; width: 1%; }
+.bz-matrix td.bz-mx-cat .bz-cat-chip { margin-left: 0; }

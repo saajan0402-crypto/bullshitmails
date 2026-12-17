@@ -7,6 +7,7 @@
 // 打刻はサーバーの時刻で記録する（客観的な記録）。管理者の直接修正や申請の承認は audit に残す。
 
 import { handleClaude, CLAUDE_TABLES } from './claude.js';
+import { normProb } from '../../src/biz/projcalc.js';
 import { autoGrants, leaveLedger, leaveDays, jstDate, withDefaults, addDays, breakShortfall, fmtHM } from '../../src/biz/labor.js';
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
@@ -59,7 +60,7 @@ function validEntry(b) {
   if (!item) fail(400, '品目（何に使ったか）を入れてください');
   return { date: b.date, kind: b.kind === 'revenue' ? 'revenue' : 'cost', item, amount };
 }
-const projOut = r => ({ ...JSON.parse(r.data), id: r.id, rev: r.rev, createdBy: r.created_by, createdAt: r.created_at, updatedBy: r.updated_by, updatedAt: r.updated_at });
+const projOut = r => { const d = JSON.parse(r.data); return { ...d, probability: normProb(d.status, d.probability), id: r.id, rev: r.rev, createdBy: r.created_by, createdAt: r.created_at, updatedBy: r.updated_by, updatedAt: r.updated_at }; };
 
 // ---------- DB ----------
 const all = async (db, sql, ...p) => (await db.prepare(sql).bind(...p).all()).results || [];
@@ -257,7 +258,7 @@ function validProject(p) {
   const name = String(p.name || '').trim().slice(0, 120);
   if (!name) fail(400, '案件名を入れてください');
   const status = STATUSES.includes(p.status) ? p.status : 'lead';
-  const prob = Math.max(0, Math.min(100, Math.round(Number(p.probability ?? 50) || 0)));
+  const prob = normProb(status, p.probability);
   const months = (Array.isArray(p.months) ? p.months : []).slice(0, 240).map(m => {
     if (!YM.test(m.ym || '')) fail(400, '月の形が正しくありません');
     const num = v => { const n = Math.round(Number(v) || 0); if (Math.abs(n) > 1e12) fail(400, '金額が大きすぎます'); return n; };

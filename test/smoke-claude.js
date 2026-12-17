@@ -20,6 +20,10 @@ module.exports = async (win, app) => {
     if (mobile) await clickText('.m-nav button', '案件'); else await js(`document.querySelector('.mode-switch button[title="案件"]').click()`);
     await sleep(2500);
     await shot('01-projects');
+    await clickText('[role=tablist] button', '案件×月'); await sleep(1200);
+    log('matrix head: ' + await val(`[...document.querySelectorAll('.bz-matrix thead th')].slice(0, 3).map(t => t.textContent).join(' | ')`));
+    await shot('00-matrix');
+    await clickText('[role=tablist] button', '案件一覧'); await sleep(600);
     await clickText('button', 'Claude とつなぐ'); await sleep(1200);
     log('url: ' + await val(`(document.querySelector('.cc-url code') || {}).textContent`));
     await clickText('.dialog button', '接続コードを発行'); await sleep(1200);

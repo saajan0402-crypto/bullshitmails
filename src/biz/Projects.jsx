@@ -8,7 +8,7 @@ import ClaudeConnectDialog from './ClaudeConnect.jsx';
 import { addYm, jstDate, pad } from './labor.js';
 import './biz.css';
 
-import { STATUS, CONFIRMED, CATEGORIES, projMonths, totals, fyOf, fyMonths, monthlyRows } from './projcalc.js';
+import { STATUS, CONFIRMED, CATEGORIES, projMonths, totals, fyOf, fyMonths, monthlyRows, normProb } from './projcalc.js';
 
 export { STATUS, CATEGORIES, projMonths };
 const STATUS_ORDER = { active: 0, won: 1, lead: 2, done: 3, lost: 4 };
@@ -269,8 +269,8 @@ function Matrix({ list, months, fyPicker, onOpen, userName }) {
   const rows = list.filter(p => p.status !== 'lost' && p.mm.some(m => set.has(m.ym)))
     .sort((a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status] || a.name.localeCompare(b.name, 'ja'));
   const csv = () => downloadCsv(`案件別月別売上_${months[0]}_${months[11]}.csv`, [
-    ['案件', '取引先', '担当', '状態', '確度', ...months, '合計売上', '合計粗利'],
-    ...rows.map(p => { const by = Object.fromEntries(p.mm.map(m => [m.ym, m])); const t = totals(p.mm, set); return [p.name, p.client, userName(p.ownerId), STATUS[p.status], p.status === 'lead' ? p.probability : '', ...months.map(ym => (by[ym] ? by[ym].revenue : '')), t.revenue, t.profit]; })
+    ['案件', '区分', '取引先', '担当', '状態', '確度', ...months, '合計売上', '合計粗利'],
+    ...rows.map(p => { const by = Object.fromEntries(p.mm.map(m => [m.ym, m])); const t = totals(p.mm, set); return [p.name, p.category || '', p.client, userName(p.ownerId), STATUS[p.status], p.status === 'lead' ? p.probability : '', ...months.map(ym => (by[ym] ? by[ym].revenue : '')), t.revenue, t.profit]; })
   ]);
   return (
     <>
@@ -278,7 +278,7 @@ function Matrix({ list, months, fyPicker, onOpen, userName }) {
       {rows.length === 0 ? <div className="card bz-empty">この年度に売上・原価が入っている案件はありません</div> : (
         <div className="card bz-table-wrap">
           <table className="bz-table bz-matrix">
-            <thead><tr><th>案件</th>{months.map(m => <th key={m} className="num">{+m.slice(5)}月</th>)}<th className="num">合計</th></tr></thead>
+            <thead><tr><th>案件</th><th className="bz-mx-cat">区分</th>{months.map(m => <th key={m} className="num">{+m.slice(5)}月</th>)}<th className="num">合計</th></tr></thead>
             <tbody>
               {rows.map(p => {
                 const by = Object.fromEntries(p.mm.map(m => [m.ym, m]));
@@ -286,6 +286,7 @@ function Matrix({ list, months, fyPicker, onOpen, userName }) {
                 return (
                   <tr key={p.id} className="click" onClick={() => onOpen(p)}>
                     <td><b>{p.name}</b><StatusChip s={p.status} prob={p.probability} /></td>
+                    <td className="bz-mx-cat">{p.category ? <span className={'bz-cat-chip c' + CATEGORIES.indexOf(p.category)}>{p.category}</span> : <span className="bz-muted">—</span>}</td>
                     {months.map(ym => <td key={ym} className="num">{by[ym] ? <>{man(by[ym].revenue)}<small className={'bz-sub' + (by[ym].revenue - by[ym].cost < 0 ? ' minus' : '')}>{man(by[ym].revenue - by[ym].cost)}</small></> : ''}</td>)}
                     <td className="num"><b>{man(t.revenue)}</b><small className="bz-sub">{man(t.profit)}</small></td>
                   </tr>
@@ -298,7 +299,7 @@ function Matrix({ list, months, fyPicker, onOpen, userName }) {
                 const cell = ym => ps.reduce((a, p) => { const m = p.mm.find(x => x.ym === ym); return m ? { r: a.r + m.revenue, c: a.c + m.cost } : a; }, { r: 0, c: 0 });
                 const all = months.reduce((a, ym) => { const c = cell(ym); return { r: a.r + c.r, c: a.c + c.c }; }, { r: 0, c: 0 });
                 return (
-                  <tr key={label}><td>{label}の合計</td>
+                  <tr key={label}><td>{label}の合計</td><td className="bz-mx-cat" />
                     {months.map(ym => { const c = cell(ym); return <td key={ym} className="num">{c.r || c.c ? <>{man(c.r)}<small className="bz-sub">{man(c.r - c.c)}</small></> : ''}</td>; })}
                     <td className="num">{man(all.r)}<small className="bz-sub">{man(all.r - all.c)}</small></td></tr>
                 );
@@ -352,7 +353,7 @@ function ProjectDialog({ project, users, me, defaultCategory, onClose, onSaved, 
     const dup = nums.map(m => m.ym).filter((ym, i, a) => a.indexOf(ym) !== i);
     if (dup.length) { setErr(`同じ月が2つあります（${dup[0]}）`); return; }
     setBusy(true);
-    const body = { name: f.name, client: f.client, ownerId: f.ownerId || null, category: f.category, status: f.status, probability: Number(f.probability), note: f.note, months: nums.filter(m => m.ym), rev: f.rev };
+    const body = { name: f.name, client: f.client, ownerId: f.ownerId || null, category: f.category, status: f.status, probability: normProb(f.status, f.probability), note: f.note, months: nums.filter(m => m.ym), rev: f.rev };
     try {
       const r = await biz('PUT', `/api/projects/${f.id}`, body);
       onSaved(r.project); onClose();
@@ -395,7 +396,7 @@ function ProjectDialog({ project, users, me, defaultCategory, onClose, onSaved, 
           </div></div>
       </div>
       <div className="field"><label>状態</label>
-        <div className="chips">{Object.entries(STATUS).map(([k, l]) => <button key={k} className={'chip' + (f.status === k ? ' on' : '')} onClick={() => set('status', k)}>{l}</button>)}</div>
+        <div className="chips">{Object.entries(STATUS).map(([k, l]) => <button key={k} className={'chip' + (f.status === k ? ' on' : '')} onClick={() => setF(x => ({ ...x, status: k, probability: k === 'lead' ? (CONFIRMED.has(x.status) || x.status === 'lost' ? 50 : x.probability) : normProb(k, x.probability) }))}>{l}</button>)}</div>
       </div>
       {f.status === 'lead' && (
         <div className="field"><label htmlFor="pj-prob">確度（受注できそうな見込み）</label>

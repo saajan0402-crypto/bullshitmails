@@ -5,6 +5,14 @@ export const STATUS = { lead: '見込み', won: '受注', active: '進行中', d
 export const CONFIRMED = new Set(['won', 'active', 'done']);
 export const CATEGORIES = ['自社事業', '広告事業', '制作案件'];
 
+/** 確度：受注・進行中・完了は100%、失注は0%。見込みのときだけ入れた値を使う（見込みから進めたときに古い値が残らないように） */
+export function normProb(status, prob) {
+  if (CONFIRMED.has(status)) return 100;
+  if (status === 'lost') return 0;
+  const n = Math.round(Number(prob ?? 50));
+  return Number.isFinite(n) ? Math.max(0, Math.min(100, n)) : 50;
+}
+
 // 月ごとの売上・原価（案件に入れた月の金額 ＋ 細かな原価・売上メモ）
 export function projMonths(p) {
   const map = new Map((p.months || []).map(m => [m.ym, { ym: m.ym, revenue: m.revenue || 0, cost: m.cost || 0 }]));
