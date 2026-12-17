@@ -316,6 +316,95 @@ await t('有給のルールを「毎年7/1に20日」に変えると、自動の
   const back = await api('GET', `/api/overview?user=${Bid}`, null, A);
   assert.equal(back.data.grants.filter(g => g.source === 'auto' && !g.deleted)[0].date, '2024-10-01');
 });
+await t('Claude 連携：OAuth（登録・接続コード・PKCE・入れ替え）→ MCP で損益を読み、案件に書き込む', async () => {
+  const crypto = await import('node:crypto');
+  // 未ログインの /mcp は 401 と案内
+  let r = await fetch(BASE + '/mcp', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+  assert.equal(r.status, 401); assert.match(r.headers.get('www-authenticate'), /resource_metadata="http:\/\/127\.0\.0\.1:\d+\/\.well-known\/oauth-protected-resource"/);
+  const prm = await (await fetch(BASE + '/.well-known/oauth-protected-resource')).json();
+  assert.equal(prm.resource, BASE + '/mcp'); assert.equal(prm.authorization_servers[0], BASE);
+  const asm = await (await fetch(BASE + '/.well-known/oauth-authorization-server')).json();
+  assert.deepEqual(asm.code_challenge_methods_supported, ['S256']); assert.ok(asm.registration_endpoint);
+  // claude.ai 以外の戻り先は登録させない
+  assert.equal((await fetch(asm.registration_endpoint, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ redirect_uris: ['https://evil.example/cb'] }) })).status, 400);
+  const reg = await (await fetch(asm.registration_endpoint, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_name: 'Claude', redirect_uris: ['https://claude.ai/api/mcp/auth_callback'], token_endpoint_auth_method: 'none' }) })).json();
+  assert.match(reg.client_id, /^bsj_/);
+  const verifier = crypto.randomBytes(48).toString('base64url');
+  const challenge = crypto.createHash('sha256').update(verifier).digest('base64url');
+  const q = new URLSearchParams({ response_type: 'code', client_id: reg.client_id, redirect_uri: 'https://claude.ai/api/mcp/auth_callback', code_challenge: challenge, code_challenge_method: 'S256', state: 'st8', scope: 'projects', resource: BASE + '/mcp' });
+  const pg = await fetch(asm.authorization_endpoint + '?' + q);
+  assert.equal(pg.status, 200); assert.match(await pg.text(), /接続コード/);
+  // アプリで接続コードを発行（社員 B）
+  const cc = await api('POST', '/api/claude/code', {}, B);
+  assert.match(cc.data.code, /^[A-Z2-9]{5}-[A-Z2-9]{5}$/); assert.equal(cc.data.url, BASE + '/mcp');
+  const post = (code, decision = 'allow') => fetch(asm.authorization_endpoint, { method: 'POST', redirect: 'manual', body: new URLSearchParams({ ...Object.fromEntries(q), connect_code: code, decision }) });
+  r = await post('AAAAA-AAAAA'); assert.equal(r.status, 200); assert.match(await r.text(), /違うか/);
+  r = await post(cc.data.code.toLowerCase());
+  assert.equal(r.status, 302);
+  const loc = new URL(r.headers.get('location'));
+  assert.equal(loc.origin + loc.pathname, 'https://claude.ai/api/mcp/auth_callback'); assert.equal(loc.searchParams.get('state'), 'st8');
+  r = await post(cc.data.code); assert.equal(r.status, 200); // 接続コードは1回だけ
+  const tok = body => fetch(asm.token_endpoint, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(body) });
+  r = await tok({ grant_type: 'authorization_code', code: loc.searchParams.get('code'), redirect_uri: 'https://claude.ai/api/mcp/auth_callback', client_id: reg.client_id, code_verifier: 'x'.repeat(50) });
+  assert.equal(r.status, 400); // PKCE が合わない（コードも使い捨て）
+  // もう一度つなぎ直して正しく
+  const cc2 = await api('POST', '/api/claude/code', {}, B);
+  const loc2 = new URL((await post(cc2.data.code)).headers.get('location'));
+  r = await tok({ grant_type: 'authorization_code', code: loc2.searchParams.get('code'), redirect_uri: 'https://claude.ai/api/mcp/auth_callback', client_id: reg.client_id, code_verifier: verifier });
+  const t1 = await r.json(); assert.equal(r.status, 200, JSON.stringify(t1)); assert.ok(t1.access_token && t1.refresh_token); assert.equal(t1.token_type, 'Bearer');
+  // 入れ替え：新しいのがもらえて、古いリフレッシュトークンは使えない
+  const t2 = await (await tok({ grant_type: 'refresh_token', refresh_token: t1.refresh_token, client_id: reg.client_id })).json();
+  assert.ok(t2.access_token && t2.refresh_token !== t1.refresh_token);
+  const again = await tok({ grant_type: 'refresh_token', refresh_token: t1.refresh_token, client_id: reg.client_id });
+  assert.equal(again.status, 400); assert.equal((await again.json()).error, 'invalid_grant');
+  // MCP
+  let n = 0;
+  const mcp = async (method, params, token = t2.access_token) => {
+    const res = await fetch(BASE + '/mcp', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: 'Bearer ' + token }, body: JSON.stringify({ jsonrpc: '2.0', id: ++n, method, params }) });
+    return { status: res.status, data: await res.json().catch(() => null) };
+  };
+  const init = await mcp('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
+  assert.equal(init.data.result.protocolVersion, '2025-06-18'); assert.equal(init.data.result.serverInfo.title, 'BullShitProjects');
+  const note = await fetch(BASE + '/mcp', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + t2.access_token }, body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) });
+  assert.equal(note.status, 202);
+  const tl = await mcp('tools/list', {});
+  const names = tl.data.result.tools.map(x => x.name);
+  for (const k of ['get_profit_summary', 'list_projects', 'get_project', 'create_project', 'update_project', 'add_entries', 'delete_entry']) assert.ok(names.includes(k), k);
+  assert.equal(tl.data.result.tools.find(x => x.name === 'get_profit_summary').annotations.readOnlyHint, true);
+  const call = async (name, args) => { const x = await mcp('tools/call', { name, arguments: args }); return x.data.result; };
+  const ym = today.slice(0, 7), ym2 = addDays(today, 40).slice(0, 7);
+  let res = await call('create_project', { name: '資金繰りテスト案件', category: '制作案件', status: 'won', client: 'A社', months: [{ ym, revenue: 1000000, cost: 300000 }] });
+  assert.ok(!res.isError, JSON.stringify(res)); const pid = res.structuredContent.project.id;
+  res = await call('create_project', { name: '資金繰りテスト案件', category: '制作案件' }); assert.equal(res.isError, true); // 同じ名前は作らない
+  res = await call('update_project', { project: '資金繰りテスト', months: [{ ym: ym2, revenue: 500000, cost: 100000 }, { ym, cost: 350000 }] });
+  assert.ok(!res.isError, JSON.stringify(res));
+  assert.deepEqual(res.structuredContent.months.map(m => [m.ym, m.revenue, m.cost]), [[ym, 1000000, 350000], [ym2, 500000, 100000]].sort());
+  res = await call('add_entries', { project: pid, entries: [{ date: today, item: 'スパイス発注', amount: 12000 }, { date: today, kind: 'revenue', item: '追加納品', amount: 50000 }] });
+  assert.ok(!res.isError); assert.match(res.structuredContent.message, /2件/);
+  res = await call('add_entries', { project: pid, entries: [{ date: 'きのう', item: 'x', amount: 1 }] }); assert.equal(res.isError, true);
+  res = await call('get_project', { project: pid });
+  const mt = res.structuredContent.monthlyTotals.find(m => m.month === ym);
+  assert.equal(mt.revenue, 1050000); assert.equal(mt.cost, 362000); assert.equal(mt.profit, 688000);
+  res = await call('get_profit_summary', { from: ym, to: ym2 });
+  const sum = res.structuredContent;
+  assert.ok(sum.totals.confirmedProfit >= 688000 + 400000); assert.ok(sum.projects.some(p => p.id === pid));
+  assert.ok(sum.monthly.find(m => m.month === ym).confirmedProfit >= 688000);
+  // アプリの一覧にも出る（同じデータ）
+  const app = await api('GET', '/api/projects', null, A);
+  const ap = app.data.projects.find(p => p.id === pid);
+  assert.equal(ap.entries.length, 2); assert.equal(ap.updatedBy, ap.createdBy);
+  const del = await call('delete_entry', { project: pid, entry_id: ap.entries[0].id }); assert.ok(!del.isError);
+  const au = await api('GET', '/api/admin/audit', null, A);
+  assert.ok(au.data.audit.some(x => x.action === 'claude.entries.add') && au.data.audit.some(x => x.action === 'claude.connect'));
+  // 一覧と解除：解除すると使えなくなる
+  const cons = await api('GET', '/api/claude/connections', null, B);
+  assert.equal(cons.data.connections.length, 1); assert.equal(cons.data.connections[0].name, 'Claude');
+  assert.equal((await api('DELETE', `/api/claude/connections/${cons.data.connections[0].id}`, null, C)).status, 404); // 他人のは消せない
+  await api('DELETE', `/api/claude/connections/${cons.data.connections[0].id}`, null, B);
+  assert.equal((await mcp('tools/list', {})).status, 401);
+  assert.equal((await tok({ grant_type: 'refresh_token', refresh_token: t2.refresh_token, client_id: reg.client_id })).status, 400);
+  await api('DELETE', `/api/projects/${pid}`, null, A);
+});
 await t('設定の保存・おかしな値は断る', async () => {
   const r = await api('PUT', '/api/admin/settings', { specialClause: true, legalHolidayDow: 6, holidays: [{ date: '2026-12-29', name: '年末休業' }] }, A);
   assert.equal(r.data.settings.specialClause, true); assert.equal(r.data.settings.holidays.length, 1);

@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main, release]
-    paths: ['server/**', 'src/biz/labor.js', '.github/workflows/server.yml']
+    paths: ['server/**', 'src/biz/labor.js', 'src/biz/projcalc.js', '.github/workflows/server.yml']
 
 concurrency:
   group: server-deploy

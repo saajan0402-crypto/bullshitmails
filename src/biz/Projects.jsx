@@ -4,13 +4,14 @@ import { biz, yen, man, pct, downloadCsv } from './api.js';
 import { BizGate, BizShell } from './Timecards.jsx';
 import { Dialog, ConfirmDialog } from './BizDialogs.jsx';
 import { Stat } from './ui.jsx';
+import ClaudeConnectDialog from './ClaudeConnect.jsx';
 import { addYm, jstDate, pad } from './labor.js';
 import './biz.css';
 
-export const STATUS = { lead: '見込み', won: '受注', active: '進行中', done: '完了', lost: '失注' };
+import { STATUS, CONFIRMED, CATEGORIES, projMonths, totals, fyOf, fyMonths, monthlyRows } from './projcalc.js';
+
+export { STATUS, CATEGORIES, projMonths };
 const STATUS_ORDER = { active: 0, won: 1, lead: 2, done: 3, lost: 4 };
-const CONFIRMED = new Set(['won', 'active', 'done']);
-export const CATEGORIES = ['自社事業', '広告事業', '制作案件'];
 const FILTERS = [['open', '進行中の案件'], ['lead', '見込み'], ['confirmed', '受注・進行中'], ['done', '完了'], ['lost', '失注'], ['all', 'すべて']];
 const match = (f, s) => f === 'all' || (f === 'open' ? ['lead', 'won', 'active'].includes(s) : f === 'confirmed' ? ['won', 'active'].includes(s) : f === s);
 
@@ -18,24 +19,6 @@ export default function ProjectsView(props) {
   return <BizGate {...props} mode="projects" title="BullShitProjects">{me => <Projects {...props} me={me} />}</BizGate>;
 }
 
-// 月ごとの売上・原価（案件に入れた月の金額 ＋ 細かな原価・売上メモ）
-export function projMonths(p) {
-  const map = new Map((p.months || []).map(m => [m.ym, { ym: m.ym, revenue: m.revenue || 0, cost: m.cost || 0 }]));
-  for (const e of p.entries || []) {
-    const ym = e.date.slice(0, 7);
-    const m = map.get(ym) || { ym, revenue: 0, cost: 0 };
-    if (e.kind === 'revenue') m.revenue += e.amount; else m.cost += e.amount;
-    map.set(ym, m);
-  }
-  return [...map.values()].sort((a, b) => a.ym.localeCompare(b.ym));
-}
-const totals = (months, inMonths) => {
-  let revenue = 0, cost = 0;
-  for (const m of months || []) if (!inMonths || inMonths.has(m.ym)) { revenue += m.revenue || 0; cost += m.cost || 0; }
-  return { revenue, cost, profit: revenue - cost };
-};
-const fyOf = (ym, start) => { const [y, m] = ym.split('-').map(Number); return m >= start ? y : y - 1; };
-const fyMonths = (fy, start) => Array.from({ length: 12 }, (_, i) => addYm(`${fy}-${pad(start)}`, i));
 const span = months => (months && months.length ? (months[0].ym === months[months.length - 1].ym ? fmtYm(months[0].ym) : `${fmtYm(months[0].ym)}〜${fmtYm(months[months.length - 1].ym)}`) : '—');
 const fmtYm = ym => `${ym.slice(2, 4)}/${+ym.slice(5)}`;
 
@@ -130,7 +113,12 @@ function Projects({ me, mobile, theme, onTheme, showToast }) {
       {err && <div className="bz-warn bz-inline">{err}<button className="linkish" onClick={load}>再読み込み</button></div>}
       <div className={mobile ? 'bz-m-main' : 'bz-main'}>
         <div className="bz-col">
-          <div className="bz-toolbar">{catBar}</div>
+          <div className="bz-toolbar">{catBar}<div className="spacer" />
+            <button className="btn cc-btn" onClick={() => setDialog(<ClaudeConnectDialog onClose={() => setDialog(null)} showToast={showToast} />)} title="claude.ai のチャットから案件を見る・書き込む">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z" /><path d="M9 10h6" /></svg>
+              Claude とつなぐ
+            </button>
+          </div>
           <div className="bz-stats wide card bz-panel">
             <Stat k={`${cat === 'all' ? '' : cat + '・'}${curFy}年度 確定売上`} v={yen(fySum.conf.revenue)} />
             <Stat k="確定粗利" v={`${yen(fySum.conf.profit)}（${pct(fySum.conf.profit, fySum.conf.revenue)}）`} />
@@ -198,21 +186,6 @@ function ProjectList({ list, mobile, userName, onOpen, onEntry }) {
       </table>
     </div>
   );
-}
-
-function monthlyRows(list, months) {
-  return months.map(ym => {
-    const r = { ym, confRev: 0, confCost: 0, leadRev: 0, leadCost: 0, wRev: 0, wProfit: 0 };
-    for (const p of list) {
-      if (p.status === 'lost') continue;
-      const m = (p.mm || projMonths(p)).find(x => x.ym === ym);
-      if (!m) continue;
-      if (CONFIRMED.has(p.status)) { r.confRev += m.revenue; r.confCost += m.cost; }
-      else { r.leadRev += m.revenue; r.leadCost += m.cost; r.wRev += m.revenue * p.probability / 100; r.wProfit += (m.revenue - m.cost) * p.probability / 100; }
-    }
-    r.confProfit = r.confRev - r.confCost;
-    return r;
-  });
 }
 
 function Monthly({ list, months, fyPicker, mobile }) {

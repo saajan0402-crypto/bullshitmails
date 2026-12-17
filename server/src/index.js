@@ -6,6 +6,7 @@
 // - 以降は管理者が社員ごとに「招待コード」を発行し、社員は /api/join で自分の端末を登録する
 // 打刻はサーバーの時刻で記録する（客観的な記録）。管理者の直接修正や申請の承認は audit に残す。
 
+import { handleClaude, CLAUDE_TABLES } from './claude.js';
 import { autoGrants, leaveLedger, leaveDays, jstDate, withDefaults, addDays, breakShortfall, fmtHM } from '../../src/biz/labor.js';
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
@@ -82,7 +83,8 @@ async function migrate(db) {
     db.prepare('CREATE INDEX IF NOT EXISTS todo_tasks_seq ON todo_tasks(user_id, seq)'),
     db.prepare('CREATE INDEX IF NOT EXISTS todo_memos_seq ON todo_memos(user_id, seq)'),
     db.prepare(`CREATE TABLE IF NOT EXISTS user_holidays (user_id TEXT NOT NULL, date TEXT NOT NULL, kind TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', updated_by TEXT, updated_at TEXT NOT NULL, PRIMARY KEY (user_id, date))`),
-    db.prepare(`CREATE TABLE IF NOT EXISTS todo_images (key TEXT NOT NULL, part INTEGER NOT NULL, user_id TEXT NOT NULL, type TEXT NOT NULL, data BLOB NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (key, part))`)
+    db.prepare(`CREATE TABLE IF NOT EXISTS todo_images (key TEXT NOT NULL, part INTEGER NOT NULL, user_id TEXT NOT NULL, type TEXT NOT NULL, data BLOB NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (key, part))`),
+    ...CLAUDE_TABLES.map(sql => db.prepare(sql))
   ]);
   migrated = true;
 }
@@ -328,6 +330,16 @@ async function handle(req, env) {
     const buf = new Uint8Array(total); let off = 0;
     for (const c of chunks) { buf.set(c, off); off += c.length; }
     return new Response(buf, { headers: { 'content-type': parts[0].type, 'cache-control': 'public, max-age=31536000, immutable' } });
+  }
+
+  // Claude（claude.ai のコネクタ）との連携：OAuth・MCP・接続コード
+  if (path.startsWith('/.well-known/') || path.startsWith('/oauth/') || path === '/mcp' || path.startsWith('/api/claude/')) {
+    const r = await handleClaude(req, env, url, path, method, {
+      one, all, run, sha256, randomToken, uid, nowIso, audit, getSettings, validProject, validEntry, projOut, entryOut, json, inviteCode,
+      me: () => authUser(req, db)
+    });
+    if (r) return r;
+    return err(404, 'Not found');
   }
 
   if (!path.startsWith('/api/')) return err(404, 'Not found');
