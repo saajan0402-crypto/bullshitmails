@@ -196,7 +196,7 @@ function useSwipe(onSwipe, lp) {
   return { dx, leaving, handlers };
 }
 
-const Row = memo(function Row({ m, acc, showAcc, showPreview, onOpen, onLong, onCopy, onArchive }) {
+const Row = memo(function Row({ m, acc, showAcc, showPreview, onOpen, onLong, onCopy, onArchive, onStar }) {
   const lp = useLongPress(() => onLong(m), () => onOpen(m));
   const { dx, leaving, handlers } = useSwipe(() => onArchive(m), lp);
   const [copied, setCopied] = useState(false);
@@ -218,6 +218,8 @@ const Row = memo(function Row({ m, acc, showAcc, showPreview, onOpen, onLong, on
         <div className="m-row-top">
           <span className="m-row-from">{m.from.name || m.from.address || '(差出人なし)'}</span>
           <span className={'m-row-time' + (isRecent(m.date, 2) ? ' now' : '')}>{formatTime(m.date)}</span>
+          {onStar && <button className={'m-row-star' + (m.flagged ? ' on' : '')} aria-pressed={!!m.flagged} aria-label={m.flagged ? 'お気に入りから外す' : 'お気に入りに追加'}
+            onClick={e => { e.stopPropagation(); onStar(m); }} onPointerDown={e => e.stopPropagation()} onTouchStart={e => e.stopPropagation()}><IconStar size={17} filled={m.flagged} /></button>}
         </div>
         <div className="m-row-subj">
           {showAcc && acc && <span className="m-acc-tag" style={{ color: acc.color }}>{acc.label || acc.email}</span>}
@@ -237,7 +239,7 @@ const Row = memo(function Row({ m, acc, showAcc, showPreview, onOpen, onLong, on
     </div>
   );
 }, (a, b) => sameMsg(a.m, b.m) && a.acc === b.acc && a.showAcc === b.showAcc && a.showPreview === b.showPreview && a.minute === b.minute
-  && a.onOpen === b.onOpen && a.onLong === b.onLong && a.onCopy === b.onCopy && a.onArchive === b.onArchive);
+  && a.onOpen === b.onOpen && a.onLong === b.onLong && a.onCopy === b.onCopy && a.onArchive === b.onArchive && a.onStar === b.onStar);
 
 // ---------- 引っぱって更新 ----------
 function usePullToRefresh(ref, onRefresh) {
@@ -330,7 +332,10 @@ export function MailHome(p) {
         <div className="spacer" />
         {search.results
           ? <button className="m-chip-btn" onClick={() => { setSearching(false); setQ(''); p.onClearSearch(); }}>検索を閉じる</button>
-          : <button className={'m-chip-btn' + (unreadOnly ? ' on' : '')} aria-pressed={unreadOnly} onClick={p.onToggleUnread}>{unread > 0 ? `未読 ${unread}` : '未読のみ'}</button>}
+          : <>
+            <button className={'m-chip-btn m-star-chip' + (p.starOnly ? ' on' : '')} aria-pressed={!!p.starOnly} onClick={p.onToggleStar}><IconStar size={14} filled={p.starOnly} />お気に入り</button>
+            <button className={'m-chip-btn' + (unreadOnly ? ' on' : '')} aria-pressed={unreadOnly} onClick={p.onToggleUnread}>{unread > 0 ? `未読 ${unread}` : '未読のみ'}</button>
+          </>}
       </div>
 
       <div className="m-list" ref={listRef}>
@@ -339,13 +344,13 @@ export function MailHome(p) {
         </div>
         {showLoader && <div className="m-loading"><BulldogLoader small label={search.busy ? '探してもぐもぐ中…' : 'メールをもぐもぐ中…'} /></div>}
         {messages.length === 0 && !loading && (
-          <div className="m-empty">{search.results ? '見つかりませんでした' : (<><span className="big">Zero BS.</span>ここにメールはありません</>)}</div>
+          <div className="m-empty">{search.results ? '見つかりませんでした' : p.starOnly ? (<><span className="big">No stars.</span>お気に入りのメールはまだありません。☆ を押すと入ります</>) : (<><span className="big">Zero BS.</span>ここにメールはありません</>)}</div>
         )}
         {messages.length > 0 && (
           <div className="m-card">
             {messages.map(m => (
               <Row key={msgKey(m)} m={m} acc={accountsById[m.accountId]} showAcc={view.tab === 'all' && accounts.length > 1}
-                showPreview={!!settings.showPreview} minute={p.minute} onOpen={p.onOpen} onLong={p.onMessageLong} onCopy={p.onCopy} onArchive={p.onArchive} />
+                showPreview={!!settings.showPreview} minute={p.minute} onOpen={p.onOpen} onLong={p.onMessageLong} onCopy={p.onCopy} onArchive={p.onArchive} onStar={p.onStar} />
             ))}
           </div>
         )}
@@ -386,6 +391,7 @@ export function MobileReader({ message, detail, error, account, settings, act, o
           <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6" /></svg>
         </button>
         <span className="m-crumb">{crumb}</span>
+        <button className={'m-icon-btn' + (message.flagged ? ' m-star-on' : '')} aria-pressed={!!message.flagged} aria-label={message.flagged ? 'お気に入りから外す' : 'お気に入りに追加'} onClick={() => act.toggleFlag(message)}><IconStar size={21} filled={message.flagged} /></button>
         <button className="m-icon-btn" aria-label="未読にする" onClick={() => { act.toggleSeen({ ...message, seen: true }); onBack(); }}><IconMail size={21} /></button>
         <button className="m-icon-btn" aria-label="その他の操作" onClick={onMore}>
           <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="12" cy="19" r="1.8" /></svg>

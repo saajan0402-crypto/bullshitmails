@@ -6,11 +6,11 @@
 // - 以降は管理者が社員ごとに「招待コード」を発行し、社員は /api/join で自分の端末を登録する
 // 打刻はサーバーの時刻で記録する（客観的な記録）。管理者の直接修正や申請の承認は audit に残す。
 
-import { autoGrants, leaveLedger, leaveDays, jstDate, withDefaults, addDays } from '../../src/biz/labor.js';
+import { autoGrants, leaveLedger, leaveDays, jstDate, withDefaults, addDays, breakShortfall, fmtHM } from '../../src/biz/labor.js';
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
-const err = (status, error) => json({ error }, status);
-class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
+const err = (status, error, extra) => json({ ...(extra || {}), error }, status);
+class HttpError extends Error { constructor(status, msg, extra) { super(msg); this.status = status; this.extra = extra; } }
 const fail = (status, msg) => { throw new HttpError(status, msg); };
 const nowIso = () => new Date().toISOString();
 const uid = () => crypto.randomUUID();
@@ -41,7 +41,7 @@ const userOut = (u, full) => {
 };
 const dayOut = r => ({ userId: r.user_id, date: r.date, in: r.clock_in, out: r.clock_out, breaks: JSON.parse(r.breaks || '[]'), note: r.note, updatedBy: r.updated_by, updatedAt: r.updated_at, manual: r.manual === 1, imported: r.manual === 2 });
 const holOut = r => ({ userId: r.user_id, date: r.date, kind: r.kind, note: r.note, updatedBy: r.updated_by, updatedAt: r.updated_at });
-const leaveOut = r => ({ id: r.id, userId: r.user_id, date: r.date, kind: r.kind, unit: r.unit, hours: r.hours, requestId: r.request_id });
+const leaveOut = r => ({ id: r.id, userId: r.user_id, date: r.date, kind: r.kind, unit: r.unit, hours: r.hours, requestId: r.request_id, createdBy: r.created_by });
 const grantOut = r => ({ id: r.id, userId: r.user_id, date: r.grant_date, days: r.days, source: r.source, note: r.note, deleted: !!r.deleted });
 const reqOut = r => ({ id: r.id, userId: r.user_id, type: r.type, date: r.date, payload: JSON.parse(r.payload || '{}'), reason: r.reason, status: r.status, decidedBy: r.decided_by, decidedAt: r.decided_at, comment: r.comment, createdAt: r.created_at });
 const entryOut = r => ({ id: r.id, date: r.date, kind: r.kind, item: r.item, amount: r.amount, createdBy: r.created_by, createdAt: r.created_at });
@@ -136,7 +136,7 @@ async function openDay(db, userId) {
   const since = addDays(jstDate(), -2);
   return one(db, 'SELECT * FROM days WHERE user_id = ? AND date >= ? AND clock_in IS NOT NULL AND clock_out IS NULL ORDER BY date DESC LIMIT 1', userId, since);
 }
-async function punch(db, user, kind) {
+async function punch(db, user, kind, opts = {}) {
   const now = nowIso();
   const today = jstDate();
   let open = await openDay(db, user.id);
@@ -164,6 +164,21 @@ async function punch(db, user, kind) {
   const onBreak = breaks.some(b => !b.e);
   if (kind === 'out') {
     for (const b of breaks) if (!b.e) b.e = now;
+    // 取り忘れた休憩を退勤と一緒に入れる
+    const add = Array.isArray(opts.addBreaks) ? opts.addBreaks.slice(0, 5) : [];
+    for (const b of add) {
+      if (!isIso(b.s) || !isIso(b.e) || Date.parse(b.e) <= Date.parse(b.s)) fail(400, '休憩の時刻が正しくありません');
+      if (Date.parse(b.s) < Date.parse(open.clock_in) || Date.parse(b.e) > Date.parse(now)) fail(400, '休憩は出勤から今までの間で入れてください');
+      if (breaks.some(x => Date.parse(b.s) < Date.parse(x.e) && Date.parse(x.s) < Date.parse(b.e))) fail(400, 'ほかの休憩と時間が重なっています');
+      breaks.push({ s: new Date(b.s).toISOString(), e: new Date(b.e).toISOString() });
+    }
+    breaks.sort((a, b) => a.s.localeCompare(b.s));
+    // 休憩が法定より短いと退勤できない
+    const short = breakShortfall({ date: open.date, in: open.clock_in, out: now, breaks }, Date.parse(now));
+    if (short) {
+      throw new HttpError(409, `休憩があと${short.need}分足りません。今日の労働 ${fmtHM(short.workMin)}・休憩 ${short.breakMin}分（6時間を超えると45分、8時間を超えると60分の休憩が必要です）`,
+        { code: 'break_short', ...short, clockIn: open.clock_in, breaks });
+    }
     return save(open.date, open.clock_in, now, breaks);
   }
   if (kind === 'break_start') { if (onBreak) fail(409, 'すでに休憩中です'); breaks.push({ s: now, e: null }); return save(open.date, open.clock_in, null, breaks); }
@@ -338,7 +353,7 @@ async function handle(req, env) {
   // ----- 出退勤 -----
   if (path === '/api/punch' && method === 'POST') {
     const b = await body();
-    const day = await punch(db, me, b.kind);
+    const day = await punch(db, me, b.kind, b);
     await audit(db, me.id, me.id, day.date, 'punch.' + b.kind, { at: nowIso() });
     return json({ day });
   }
@@ -467,6 +482,26 @@ async function handle(req, env) {
     return json({ ...res, dryRun: !!b.dryRun });
   }
 
+  // 社員が自分の休暇（有給・特別休暇）を登録する。承認も理由もいらない（記録は残る）
+  if (path === '/api/leaves' && method === 'POST') {
+    if (admin) fail(400, '管理者は休暇の対象外です。社員の休暇は「休暇」画面から登録してください');
+    const b = await body();
+    if (!DATE.test(b.date || '')) fail(400, '日付が正しくありません');
+    const lv = validLeave(b);
+    await checkPaidBalance(db, settings, me.id, b.date, lv);
+    const id = await addLeave(db, me, me.id, b.date, lv, null);
+    return json({ leave: leaveOut(await one(db, 'SELECT * FROM leaves WHERE id = ?', id)) });
+  }
+  // 自分で登録した休暇は自分で取り消せる（取り込み・管理者が入れた分は管理者が）
+  if ((m = path.match(/^\/api\/leaves\/([\w-]+)$/)) && method === 'DELETE') {
+    const l = await one(db, 'SELECT * FROM leaves WHERE id = ? AND deleted = 0', m[1]);
+    if (!l || l.user_id !== me.id) fail(404, '休暇が見つかりません');
+    if (l.created_by !== me.id) fail(403, 'この休暇は管理者が登録したものです。取り消しは管理者に頼んでください');
+    await run(db, 'UPDATE leaves SET deleted = 1 WHERE id = ?', l.id);
+    await audit(db, me.id, me.id, l.date, 'leave.delete', leaveOut(l));
+    return json({ ok: true });
+  }
+
   // 社員が自分の出退勤・休憩を直す（会社設定で許可しているとき。直近35日まで。変更は記録に残る）
   if ((m = path.match(/^\/api\/days\/(\d{4}-\d{2}-\d{2})$/)) && method === 'PUT') {
     if (!settings.selfEdit && !admin) fail(403, '自分での修正は許可されていません。修正を申請してください');
@@ -475,6 +510,10 @@ async function handle(req, env) {
     if (date < addDays(today, -35)) fail(400, '35日より前の日は修正を申請してください');
     const b = await body();
     const d = validDayPayload(date, { ...b, note: b.note });
+    if (!admin && d.in && d.out) {
+      const short = breakShortfall({ date, in: d.in, out: d.out, breaks: d.breaks }, Date.parse(d.out));
+      if (short) fail(409, `休憩があと${short.need}分足りません（労働 ${fmtHM(short.workMin)}・休憩 ${short.breakMin}分。6時間を超えると45分、8時間を超えると60分の休憩が必要です）`);
+    }
     const cur = await one(db, 'SELECT note FROM days WHERE user_id = ? AND date = ?', me.id, date);
     if (b.note === undefined && cur) d.note = cur.note;
     await writeDay(db, me, me.id, date, d, 'day.self', { reason: String(b.reason || '').slice(0, 200) });
@@ -838,7 +877,7 @@ export default {
     try {
       return await handle(req, env);
     } catch (e) {
-      if (e instanceof HttpError) return err(e.status, e.message);
+      if (e instanceof HttpError) return err(e.status, e.message, e.extra);
       console.error(e && e.stack || e);
       return err(500, 'サーバーでエラーが起きました');
     }

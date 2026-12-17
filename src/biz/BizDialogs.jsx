@@ -108,23 +108,22 @@ export function DayDialog({ date, day, who, mode, pending, onClose, onSubmit, on
   );
 }
 
-/** 休暇の申請（社員）・登録（管理者） */
+/** 休暇の登録（社員は自分の分を承認なしで・管理者は社員の分を） */
 export function LeaveDialog({ who, admin, balance, onClose, onSubmit }) {
   const [date, setDate] = useState(addDays(jstDate(), 1));
   const [kind, setKind] = useState('paid');
   const [unit, setUnit] = useState('full');
   const [hours, setHours] = useState(1);
-  const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const submit = async () => {
     setBusy(true); setErr('');
-    try { await onSubmit({ date, kind, unit, hours: unit === 'hour' ? Number(hours) : null, reason: reason.trim() }); onClose(); } catch (e) { setErr(e.message); } finally { setBusy(false); }
+    try { await onSubmit({ date, kind, unit, hours: unit === 'hour' ? Number(hours) : null }); onClose(); } catch (e) { setErr(e.message); } finally { setBusy(false); }
   };
   return (
-    <Dialog title={admin ? `${who} さんの休暇を登録` : '休暇を申請'} sticker="休暇" onClose={onClose}
-      sub={kind === 'paid' ? `有給の残り：${balance}日` : '特別休暇は有給の残日数を減らしません（慶弔など会社が定める休暇）。'}
-      foot={<>{err && <span className="err">{err}</span>}<button className="btn-ghost" onClick={onClose}>やめる</button><button className="btn-sticker" disabled={busy || !date} onClick={submit}>{busy ? '送っています…' : admin ? '登録' : '申請する'}</button></>}>
+    <Dialog title={admin ? `${who} さんの休暇を登録` : '休暇を登録'} sticker="休暇" onClose={onClose}
+      sub={(kind === 'paid' ? `有給の残り：${balance}日。` : '特別休暇は有給の残日数を減らしません（慶弔など会社が定める休暇）。') + (admin ? '' : '承認も理由もいりません。登録するとすぐ反映されます。')}
+      foot={<>{err && <span className="err">{err}</span>}<button className="btn-ghost" onClick={onClose}>やめる</button><button className="btn-sticker" disabled={busy || !date} onClick={submit}>{busy ? '登録しています…' : '登録'}</button></>}>
       <div className="grid2">
         <div className="field"><label htmlFor="lv-date">日付</label><input id="lv-date" type="date" value={date} onChange={e => setDate(e.target.value)} /></div>
         <div className="field"><label>種類</label>
@@ -138,7 +137,6 @@ export function LeaveDialog({ who, admin, balance, onClose, onSubmit }) {
         </div>
         {unit === 'hour' && <span className="hint">時間単位の有給は年5日分までです（労使協定が必要）。年5日の取得義務には数えません。</span>}
       </div>
-      {!admin && <div className="field"><label htmlFor="lv-reason">理由（任意）</label><input id="lv-reason" value={reason} onChange={e => setReason(e.target.value)} placeholder="例：私用のため" /></div>}
     </Dialog>
   );
 }

@@ -141,6 +141,8 @@ export async function installAndroidBridge() {
     mailboxes: a => call('mail:mailboxes', a),
     get: (a, mb, uid) => call('mail:get', a, mb, uid),
     setSeen: (a, mb, uid, seen) => call('mail:setSeen', a, mb, uid, seen),
+    setFlagged: (a, mb, uid, f) => call('mail:setFlagged', a, mb, uid, f),
+    flagged: (a, mb) => call('mail:flagged', a, mb),
     move: (a, mb, uid, dest) => call('mail:move', a, mb, uid, dest),
     archive: (a, mb, uid) => call('mail:archive', a, mb, uid),
     trash: (a, mb, uid) => call('mail:trash', a, mb, uid),

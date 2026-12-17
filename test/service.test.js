@@ -91,6 +91,17 @@ const until = async (f, ms = 6000) => { for (let i = 0; i < ms / 100; i++) { if 
   const a = await phone.call('attachment:get', [account.id, 'INBOX', m.uid, d.attachments[0].index]);
   ok(a.filename === 'メモ.txt' && Buffer.from(a.base64, 'base64').toString() === 'こんにちは', '添付を base64 で取り出せる');
 
+  // ---- お気に入り（\\Flagged） ----
+  ok(m.flagged === false, 'お気に入り：最初は付いていない');
+  await phone.call('mail:setFlagged', [account.id, 'INBOX', m.uid, true]);
+  const fl = await phone.call('mail:flagged', [account.id, 'INBOX']);
+  const cached = (await phone.call('mail:list', [account.id, 'INBOX'])).find(x => x.uid === m.uid);
+  ok(fl.length === 1 && fl[0].uid === m.uid && fl[0].flagged && cached.flagged, 'お気に入り：サーバーに付き、お気に入り一覧と手元の一覧に出る');
+  const fresh2 = (await phone.call('mail:list', [account.id, 'INBOX', { fresh: true }])).find(x => x.uid === m.uid);
+  ok(fresh2.flagged, 'お気に入り：受信し直しても残る（サーバーの印）');
+  await phone.call('mail:setFlagged', [account.id, 'INBOX', m.uid, false]);
+  ok((await phone.call('mail:flagged', [account.id, 'INBOX'])).length === 0, 'お気に入り：外せる');
+
   // ---- 通知の判断 ----
   const now = new Date().toISOString();
   const otpMsg = { uid: 9, date: now, otp: '482 913', subject: 'ログイン確認コード', from: { name: '認証センター', address: 'no-reply@x' } };

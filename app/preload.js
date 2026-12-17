@@ -23,6 +23,8 @@ contextBridge.exposeInMainWorld('bsm', {
   mailboxes: accountId => call('mail:mailboxes', accountId),
   get: (accountId, mailbox, uid) => call('mail:get', accountId, mailbox, uid),
   setSeen: (accountId, mailbox, uid, seen) => call('mail:setSeen', accountId, mailbox, uid, seen),
+  setFlagged: (accountId, mailbox, uid, flagged) => call('mail:setFlagged', accountId, mailbox, uid, flagged),
+  flagged: (accountId, mailbox) => call('mail:flagged', accountId, mailbox),
   move: (accountId, mailbox, uid, dest) => call('mail:move', accountId, mailbox, uid, dest),
   archive: (accountId, mailbox, uid) => call('mail:archive', accountId, mailbox, uid),
   trash: (accountId, mailbox, uid) => call('mail:trash', accountId, mailbox, uid),

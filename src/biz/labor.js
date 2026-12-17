@@ -144,6 +144,23 @@ export function dayWork(day, { now = Date.now(), legalHolidayDow = 0 } = {}) {
 // ---------- 休暇 ----------
 export const LEAVE_UNITS = { full: '全日', am: '午前半休', pm: '午後半休', hour: '時間' };
 export const LEAVE_KINDS = { paid: '有給休暇', special: '特別休暇' };
+/**
+ * 退勤するときの休憩チェック（労基法34条：6時間超は45分、8時間超は60分）。
+ * 足りなければ { workMin, breakMin, required, need } を返す。need は「あと何分休憩を足せば足りるか」
+ * （休憩を足すと労働時間も減るので、6時間以下に収まる場合はそれも考える）
+ */
+export function breakShortfall(day, outMs) {
+  const w = dayWork({ ...day, out: new Date(outMs).toISOString() }, { now: outMs });
+  if (!w || w.breakMin >= w.requiredBreak) return null;
+  const work = w.workMin, brk = w.breakMin;
+  const need = Math.min(
+    Math.max(0, work - 360),                        // 労働を6時間以下にする
+    Math.max(0, 45 - brk, work - 480),              // 45分（労働8時間以下のまま）
+    Math.max(0, 60 - brk)                           // 60分
+  );
+  return { workMin: work, breakMin: brk, required: w.requiredBreak, need: Math.max(1, need) };
+}
+
 export function leaveDays(l, dailyHours = 8) {
   if (l.unit === 'full') return 1;
   if (l.unit === 'am' || l.unit === 'pm') return 0.5;

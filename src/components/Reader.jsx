@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { IconReply, IconForward, IconArchive, IconTrash, IconFilter, IconMail, IconClip } from './Icons.jsx';
+import { IconReply, IconForward, IconArchive, IconTrash, IconFilter, IconMail, IconClip, IconStar } from './Icons.jsx';
 import { formatFull, initial, fmtSize, fmtAddr } from '../util.js';
 import BulldogLoader, { useDelayed } from './Loader.jsx';
 
@@ -62,7 +62,7 @@ export function TextBody({ text }) {
   );
 }
 
-export default function Reader({ message, detail, error, account, settings, onReply, onReplyAll, onForward, onArchive, onTrash, onUnread, onMakeRule, onCopy, onSaveAttachment }) {
+export default function Reader({ message, detail, error, account, settings, onReply, onReplyAll, onForward, onArchive, onTrash, onUnread, onStar, onMakeRule, onCopy, onSaveAttachment }) {
   const [allowImages, setAllowImages] = useState(false);
   const [copied, setCopied] = useState(false);
   const showLoader = useDelayed(!!message && !detail && !error, 300);
@@ -88,6 +88,8 @@ export default function Reader({ message, detail, error, account, settings, onRe
         <button className="icon-btn" onClick={onArchive} aria-label="アーカイブ" title="アーカイブ（E）"><IconArchive size={18} /></button>
         <button className="icon-btn danger" onClick={onTrash} aria-label="削除" title="削除（Delete）"><IconTrash size={18} /></button>
         <button className="icon-btn" onClick={onUnread} aria-label="未読にする" title="未読に戻す"><IconMail size={18} /></button>
+        {onStar && <button className={'icon-btn star-btn' + (message.flagged ? ' on' : '')} onClick={onStar} aria-pressed={!!message.flagged}
+          aria-label={message.flagged ? 'お気に入りから外す' : 'お気に入りに追加'} title={message.flagged ? 'お気に入りから外す（S）' : 'お気に入りに追加（S）'}><IconStar size={18} filled={message.flagged} /></button>}
         <div className="spacer" />
         <button className="btn-sticker" onClick={onMakeRule}><IconFilter size={15} />振り分けを作る</button>
       </div>

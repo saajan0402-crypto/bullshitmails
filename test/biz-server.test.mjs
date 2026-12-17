@@ -169,6 +169,47 @@ await t('社員は自分の出退勤・休憩を直せる（手動の印と記�
   assert.equal((await api('PUT', `/api/days/${d}`, { in: isoAt(d, '09:00') }, C)).status, 403);
   await api('PUT', '/api/admin/settings', { selfEdit: true }, A);
 });
+await t('休暇は社員が自分で登録できる（承認・理由なし）・自分で入れた分だけ取り消せる', async () => {
+  const d = addDays(today, 9);
+  const r = await api('POST', '/api/leaves', { date: d, kind: 'paid', unit: 'full' }, B);
+  assert.equal(r.status, 200, JSON.stringify(r.data)); assert.equal(r.data.leave.date, d); assert.equal(r.data.leave.createdBy, r.data.leave.userId);
+  const ov = await api('GET', '/api/overview', null, B);
+  assert.ok(ov.data.leaves.some(l => l.id === r.data.leave.id)); // すぐ反映（承認待ちにならない）
+  assert.equal((await api('POST', '/api/leaves', { date: d, kind: 'paid', unit: 'am' }, B)).status, 409); // 同じ日に重複
+  assert.equal((await api('POST', '/api/leaves', { date: addDays(today, 10), kind: 'paid', unit: 'full' }, C)).status, 409); // 残日数なし
+  assert.equal((await api('POST', '/api/leaves', { date: d, kind: 'paid', unit: 'full' }, A)).status, 400); // 管理者は対象外
+  assert.equal((await api('DELETE', `/api/leaves/${r.data.leave.id}`, null, C)).status, 404); // 他人のは消せない
+  const byAdmin = await api('POST', '/api/admin/leaves', { userId: Bid, date: addDays(today, 11), kind: 'special', unit: 'full' }, A);
+  assert.equal((await api('DELETE', `/api/leaves/${byAdmin.data.leave.id}`, null, B)).status, 403); // 管理者が入れた分は管理者が
+  assert.equal((await api('DELETE', `/api/leaves/${r.data.leave.id}`, null, B)).status, 200);
+  await api('DELETE', `/api/admin/leaves/${byAdmin.data.leave.id}`, null, A);
+  const au = await api('GET', `/api/admin/audit?user=${Bid}`, null, A);
+  assert.ok(au.data.audit.some(x => x.action === 'leave.add' && x.date === d));
+});
+await t('休憩が法定より短いと退勤できない・取り忘れた休憩を入れれば退勤できる', async () => {
+  // 7時間前に出勤した状態を作る（管理者が入れる）
+  const cin = new Date(Date.now() - 7 * 3600e3 - 5 * 60e3).toISOString();
+  const dd = jstDate(cin);
+  await api('PUT', `/api/admin/days/${Bid}/${dd}`, { in: cin, out: null, breaks: [{ s: new Date(Date.parse(cin) + 3600e3).toISOString(), e: new Date(Date.parse(cin) + 3600e3 + 10 * 60e3).toISOString() }] }, A);
+  let r = await api('POST', '/api/punch', { kind: 'out' }, B);
+  assert.equal(r.status, 409, JSON.stringify(r.data)); assert.equal(r.data.code, 'break_short');
+  assert.equal(r.data.required, 45); assert.equal(r.data.breakMin, 10); assert.equal(r.data.need, 35); assert.match(r.data.error, /あと35分/);
+  // 足りない分だけ足してもまだ短い → 断る
+  const s1 = new Date(Date.parse(cin) + 3 * 3600e3).toISOString();
+  r = await api('POST', '/api/punch', { kind: 'out', addBreaks: [{ s: s1, e: new Date(Date.parse(s1) + 20 * 60e3).toISOString() }] }, B);
+  assert.equal(r.status, 409); assert.equal(r.data.need, 15);
+  // 重なり・範囲外は断る
+  r = await api('POST', '/api/punch', { kind: 'out', addBreaks: [{ s: new Date(Date.parse(cin) + 3600e3).toISOString(), e: new Date(Date.parse(cin) + 2 * 3600e3).toISOString() }] }, B);
+  assert.equal(r.status, 400);
+  r = await api('POST', '/api/punch', { kind: 'out', addBreaks: [{ s: new Date(Date.parse(cin) - 3600e3).toISOString(), e: cin }] }, B);
+  assert.equal(r.status, 400);
+  r = await api('POST', '/api/punch', { kind: 'out', addBreaks: [{ s: s1, e: new Date(Date.parse(s1) + 35 * 60e3).toISOString() }] }, B);
+  assert.equal(r.status, 200, JSON.stringify(r.data)); assert.ok(r.data.day.out); assert.equal(r.data.day.breaks.length, 2);
+  // 自分で直すときも、休憩が短い勤務にはできない
+  const bad = await api('PUT', `/api/days/${dd}`, { in: r.data.day.in, out: r.data.day.out, breaks: [] }, B);
+  assert.equal(bad.status, 409); assert.match(bad.data.error, /休憩があと/);
+  await api('PUT', `/api/admin/days/${Bid}/${dd}`, { in: null, out: null, breaks: [] }, A);
+});
 await t('案件の原価メモ：だれでも追加・一覧に入る・削除は書いた人か管理者', async () => {
   await api('PUT', '/api/projects/anoma', { name: 'Anomasala', category: '自社事業', status: 'active' }, A);
   const e1 = await api('POST', '/api/projects/anoma/entries', { date: today, item: '撮影用の食材', amount: '3,280' }, C);

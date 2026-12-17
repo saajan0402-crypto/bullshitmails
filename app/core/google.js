@@ -194,7 +194,14 @@ class GoogleCalendar extends EventEmitter {
     return normalizeEvent(j, ev.calendarId);
   }
 
-  async updateEvent(ev, { notify }) {
+  async updateEvent(ev, { notify, scope } = {}) {
+    if (ev.recurringEventId && (scope === 'all' || scope === 'following')) {
+      const body = toGoogle(ev); delete body.start; delete body.end;
+      if (ev.meet === false && ev.meetUrl) body.conferenceData = null;
+      return this.updateSeries(ev, body, scope, { notify, meet: !!ev.meet });
+    }
+    // カレンダーを変えた：先に移してから中身を保存
+    if (ev.fromCalendarId && ev.fromCalendarId !== ev.calendarId && !ev.recurringEventId) await this.moveToCalendar({ calendarId: ev.fromCalendarId, id: ev.id }, ev.calendarId);
     const body = toGoogle(ev);
     if (ev.meet && !ev.meetUrl) body.conferenceData = { createRequest: { requestId: crypto.randomUUID(), conferenceSolutionKey: { type: 'hangoutsMeet' } } };
     if (ev.meet === false && ev.meetUrl) body.conferenceData = null;
@@ -205,7 +212,9 @@ class GoogleCalendar extends EventEmitter {
   }
 
   /** ドラッグでの時間変更（日時だけ） */
-  async moveEvent({ calendarId, id, start, end, allDay }, { notify }) {
+  async moveEvent(ev, { notify, scope } = {}) {
+    const { calendarId, id, start, end, allDay } = ev;
+    if (ev.recurringEventId && (scope === 'all' || scope === 'following')) return this.updateSeries(ev, {}, scope, { notify, meet: scope === 'following' && !!ev.meetUrl });
     const body = allDay
       ? { start: { date: start.slice(0, 10) }, end: { date: end.slice(0, 10) } }
       : { start: { dateTime: start, timeZone: localTz() }, end: { dateTime: end, timeZone: localTz() } };
@@ -219,10 +228,158 @@ class GoogleCalendar extends EventEmitter {
     return normalizeEvent(j, calendarId);
   }
 
-  async deleteEvent({ calendarId, id }, { notify }) {
-    await this.api('DELETE', `/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(id)}`, { query: { sendUpdates: notify ? 'all' : 'none' } });
+  async deleteEvent(ev, { notify, scope } = {}) {
+    const { calendarId, id } = ev;
+    const su = notify ? 'all' : 'none';
+    if (ev.recurringEventId && (scope === 'all' || scope === 'following')) {
+      const master = await this.getRaw(calendarId, ev.recurringEventId);
+      if (scope === 'all' || isFirstInstance(master, ev)) {
+        await this.api('DELETE', evPath(calendarId, master.id), { query: { sendUpdates: su } });
+      } else {
+        await this.api('PATCH', evPath(calendarId, master.id), { query: { sendUpdates: su }, body: { recurrence: trimRecurrence(master, ev.originalStart) } });
+      }
+      return true;
+    }
+    await this.api('DELETE', evPath(calendarId, id), { query: { sendUpdates: su } });
     return true;
   }
+
+  async getRaw(calendarId, id) { return this.api('GET', evPath(calendarId, id)); }
+
+  /** 予定を別のカレンダーへ移す（繰り返しの1回分は移せない） */
+  async moveToCalendar({ calendarId, id }, destination) {
+    const j = await this.api('POST', `${evPath(calendarId, id)}/move`, { query: { destination, sendUpdates: 'none' } });
+    return normalizeEvent(j, destination);
+  }
+
+  /**
+   * 繰り返し予定の「すべて」「これ以降」への変更。
+   * ev は変更後の回（start/end/allDay は新しい値、prevStart は変更前の開始、originalStart はこの回の本来の開始）。
+   * body は Google 形式の変更内容（start/end を除く）。
+   */
+  async updateSeries(ev, body, scope, { notify, meet } = {}) {
+    const su = notify ? 'all' : 'none';
+    const master = await this.getRaw(ev.calendarId, ev.recurringEventId);
+    const dayShift = dayDiff(ev.prevStart, ev.start);
+    if (scope === 'all' || isFirstInstance(master, ev)) {
+      const times = shiftedTimes(master, ev);
+      const patch = { ...body, ...times };
+      const rec = shiftByDay(master.recurrence || [], dayShift);
+      if (rec.join('\n') !== (master.recurrence || []).join('\n')) patch.recurrence = rec;
+      if (meet && !master.hangoutLink && !master.conferenceData) patch.conferenceData = { createRequest: { requestId: crypto.randomUUID(), conferenceSolutionKey: { type: 'hangoutsMeet' } } };
+      const j = await this.api('PATCH', evPath(ev.calendarId, master.id), { query: { conferenceDataVersion: '1', sendUpdates: su }, body: patch });
+      return { ...normalizeEvent(j, ev.calendarId), series: true };
+    }
+    // これ以降：元の繰り返しをこの回の前で終わらせ、この回から新しい繰り返しを作る
+    const before = await this.countBefore(ev.calendarId, master, ev.originalStart);
+    const newBody = {
+      ...pickSeriesFields(master), ...body,
+      start: ev.allDay ? { date: ev.start.slice(0, 10) } : { dateTime: ev.start, timeZone: (master.start && master.start.timeZone) || localTz() },
+      end: ev.allDay ? { date: ev.end.slice(0, 10) } : { dateTime: ev.end, timeZone: (master.end && master.end.timeZone) || localTz() },
+      recurrence: shiftByDay(continueRecurrence(master.recurrence || [], before), dayShift)
+    };
+    if (meet) {
+      if (master.conferenceData && master.conferenceData.conferenceId) newBody.conferenceData = { conferenceId: master.conferenceData.conferenceId, conferenceSolution: master.conferenceData.conferenceSolution, entryPoints: master.conferenceData.entryPoints };
+      else newBody.conferenceData = { createRequest: { requestId: crypto.randomUUID(), conferenceSolutionKey: { type: 'hangoutsMeet' } } };
+    }
+    const created = await this.api('POST', `/calendars/${encodeURIComponent(ev.calendarId)}/events`, { query: { conferenceDataVersion: '1', sendUpdates: su }, body: newBody });
+    try {
+      await this.api('PATCH', evPath(ev.calendarId, master.id), { query: { sendUpdates: su }, body: { recurrence: trimRecurrence(master, ev.originalStart) } });
+    } catch (e) {
+      await this.api('DELETE', evPath(ev.calendarId, created.id), { query: { sendUpdates: 'none' } }).catch(() => {});
+      throw e;
+    }
+    return { ...normalizeEvent(created, ev.calendarId), series: true };
+  }
+
+  /** 繰り返しの、この回より前に何回あったか（COUNT で回数が決まっている繰り返し用） */
+  async countBefore(calendarId, master, originalStart) {
+    const rule = (master.recurrence || []).find(r => /^RRULE:/.test(r)) || '';
+    if (!/COUNT=/.test(rule)) return 0;
+    const lim = new Date(new Date(dateOf(originalStart)).getTime() + 2 * 86400000).toISOString();
+    let n = 0, pageToken;
+    do {
+      const j = await this.api('GET', `${evPath(calendarId, master.id)}/instances`, { query: { showDeleted: 'true', timeMax: lim, maxResults: '2500', ...(pageToken ? { pageToken } : {}) } });
+      for (const it of j.items || []) if (startMs(it.originalStartTime || it.start) < startMs(originalStart)) n++;
+      pageToken = j.nextPageToken;
+    } while (pageToken);
+    return n;
+  }
+}
+
+const evPath = (cal, id) => `/calendars/${encodeURIComponent(cal)}/events/${encodeURIComponent(id)}`;
+const dateOf = t => (typeof t === 'string' ? t : (t && (t.dateTime || t.date)) || '');
+/** 日付だけ（終日）は UTC の0時として扱う。比較・差分にしか使わないのでこれで足りる */
+const startMs = t => { const s = dateOf(t); return /^\d{4}-\d{2}-\d{2}$/.test(s) ? Date.parse(s + 'T00:00:00Z') : Date.parse(s); };
+const dayDiff = (a, b) => (a && b ? Math.round((Date.parse(String(b).slice(0, 10) + 'T00:00:00Z') - Date.parse(String(a).slice(0, 10) + 'T00:00:00Z')) / 86400000) : 0);
+const p2 = n => String(n).padStart(2, '0');
+const ymdUTC = d => `${d.getUTCFullYear()}-${p2(d.getUTCMonth() + 1)}-${p2(d.getUTCDate())}`;
+
+function isFirstInstance(master, ev) {
+  return !!master.start && startMs(master.start) === startMs(ev.originalStart);
+}
+
+/** 「すべて」：この回で動かした分だけ、繰り返し全体の開始をずらす。長さは新しい長さ */
+function shiftedTimes(master, ev) {
+  const masterStart = dateOf(master.start);
+  const masterAllDay = /^\d{4}-\d{2}-\d{2}$/.test(masterStart);
+  const dur = startMs(ev.end) - startMs(ev.start);
+  if (ev.allDay) {
+    const s = new Date(Date.parse(masterStart.slice(0, 10) + 'T00:00:00Z') + dayDiff(ev.prevStart, ev.start) * 86400000);
+    return { start: { date: ymdUTC(s) }, end: { date: ymdUTC(new Date(s.getTime() + Math.max(1, Math.round(dur / 86400000)) * 86400000)) } };
+  }
+  const tz = (master.start && master.start.timeZone) || localTz();
+  if (masterAllDay) {
+    // 終日→時間指定：最初の回の日付に、新しい時刻を当てる
+    const s = new Date(Date.parse(masterStart + String(ev.start).slice(10)));
+    return { start: { dateTime: s.toISOString(), timeZone: tz }, end: { dateTime: new Date(s.getTime() + dur).toISOString(), timeZone: tz } };
+  }
+  const delta = startMs(ev.start) - startMs(ev.prevStart || ev.start);
+  const s = new Date(Date.parse(masterStart) + delta);
+  return { start: { dateTime: s.toISOString(), timeZone: tz }, end: { dateTime: new Date(s.getTime() + dur).toISOString(), timeZone: tz } };
+}
+
+const DAYS = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
+/** 曜日をまたいで動かしたとき、毎週の「BYDAY」も同じだけずらす */
+function shiftByDay(recurrence, shift) {
+  const k = ((shift % 7) + 7) % 7;
+  if (!k) return recurrence.slice();
+  return recurrence.map(r => {
+    if (!/^RRULE:/.test(r) || !/FREQ=WEEKLY/.test(r)) return r;
+    return r.replace(/BYDAY=([^;]+)/, (_, v) => 'BYDAY=' + v.split(',').map(d => {
+      const m = d.match(/^([+-]?\d*)([A-Z]{2})$/);
+      if (!m || DAYS.indexOf(m[2]) < 0) return d;
+      return m[1] + DAYS[(DAYS.indexOf(m[2]) + k) % 7];
+    }).join(','));
+  });
+}
+
+/** 元の繰り返しを、この回の直前で終わらせる */
+function trimRecurrence(master, originalStart) {
+  const os = dateOf(originalStart);
+  let until;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(os)) {
+    const d = new Date(Date.parse(os + 'T00:00:00Z') - 86400000);
+    until = `${d.getUTCFullYear()}${p2(d.getUTCMonth() + 1)}${p2(d.getUTCDate())}`;
+  } else {
+    until = new Date(Date.parse(os) - 1000).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+  }
+  return (master.recurrence || []).map(r => {
+    if (!/^RRULE:/.test(r)) return r;
+    const parts = r.slice(6).split(';').filter(x => x && !/^(UNTIL|COUNT)=/.test(x));
+    return 'RRULE:' + [...parts, `UNTIL=${until}`].join(';');
+  });
+}
+
+/** 新しい繰り返し：元の決まりを引き継ぐ（回数指定なら残りの回数に、除外日は外す） */
+function continueRecurrence(recurrence, before) {
+  return recurrence.filter(r => /^RRULE:/.test(r)).map(r => r.replace(/COUNT=(\d+)/, (_, c) => `COUNT=${Math.max(1, Number(c) - before)}`));
+}
+
+function pickSeriesFields(m) {
+  const out = {};
+  for (const k of ['summary', 'location', 'description', 'attendees', 'colorId', 'reminders', 'visibility', 'transparency', 'guestsCanModify', 'guestsCanInviteOthers', 'guestsCanSeeOtherGuests']) if (m[k] !== undefined) out[k] = m[k];
+  return out;
 }
 
 function localTz() {
@@ -264,8 +421,10 @@ function normalizeEvent(e, calendarId) {
     meetUrl: meet,
     htmlLink: e.htmlLink || '',
     recurring: !!e.recurringEventId,
+    recurringEventId: e.recurringEventId || null,
+    originalStart: e.originalStartTime ? (e.originalStartTime.dateTime || e.originalStartTime.date) : null,
     colorId: e.colorId || null
   };
 }
 
-module.exports = { GoogleCalendar, normalizeEvent, toGoogle };
+module.exports = { GoogleCalendar, normalizeEvent, toGoogle, _rec: { trimRecurrence, continueRecurrence, shiftByDay, shiftedTimes, isFirstInstance } };

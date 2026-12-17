@@ -594,3 +594,31 @@ body.resizing iframe { pointer-events: none; }
 .guest-txt small { font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .guest-tag { flex: none; font-size: 10.5px; color: var(--muted); background: var(--chip); border-radius: 4px; padding: 1px 6px; }
 .guest-chip .guest-mail { opacity: 0.6; margin-left: 2px; }
+
+/* 追加先のカレンダー */
+.cal-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.cal-pick-label { font-size: 12px; color: var(--text-2); margin-right: 4px; font-weight: 600; }
+.cal-chip { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: 999px; border: 1.5px solid var(--line); background: var(--surface, transparent); color: var(--text); font-size: 13px; cursor: pointer; max-width: 220px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cal-chip small { font-size: 10px; color: var(--text-2); }
+.cal-chip.on { border-color: var(--c); box-shadow: inset 0 0 0 1px var(--c); background: color-mix(in srgb, var(--c) 12%, transparent); font-weight: 600; }
+.cal-pick.one .cal-chip { cursor: default; }
+.cal-pick .hint { color: var(--text-2); font-size: 12px; }
+
+/* 繰り返し予定の範囲 */
+.scope-choice { display: flex; flex-direction: column; gap: 12px; }
+.scope-q { font-size: 14px; font-weight: 600; }
+.scope-opts { display: flex; flex-direction: column; gap: 6px; }
+.scope-opt { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border: 1.5px solid var(--line); border-radius: 10px; cursor: pointer; font-size: 14px; }
+.scope-opt.on { border-color: var(--ink); background: var(--yellow-soft); }
+.scope-opt input { accent-color: var(--ink); }
+
+/* お気に入り（スター） */
+.list-toggles { display: inline-flex; align-items: center; gap: 4px; }
+.star-toggle { display: inline-flex; align-items: center; gap: 4px; }
+.star-toggle.on, .row-star.on, .star-btn.on, .m-row-star.on, .m-star-on, .m-star-chip.on svg { color: #E8A500; }
+.row-star { flex: none; border: 0; background: transparent; padding: 2px; margin-left: 4px; color: var(--text-3, #aaa); cursor: pointer; opacity: 0; border-radius: 6px; display: inline-flex; }
+.item:hover .row-star, .item.selected .row-star, .row-star.on, .row-star:focus-visible { opacity: 1; }
+.row-star:hover { color: #E8A500; background: var(--ground); }
+.m-row-star { flex: none; border: 0; background: transparent; padding: 4px; margin: -4px -4px -4px 2px; color: var(--text-3, #bbb); display: inline-flex; }
+.m-star-chip { display: inline-flex; align-items: center; gap: 4px; margin-right: 6px; }
+.m-row-top .m-row-from { flex: 1; min-width: 0; }

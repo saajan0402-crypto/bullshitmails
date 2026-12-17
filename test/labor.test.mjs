@@ -158,5 +158,26 @@ t('アラート：2〜6か月平均80時間・年間上限', () => {
   assert.ok(codes.includes('over45count')); // 45h超が6か月目（特別条項）
 });
 
+t('退勤時の休憩チェック（6時間超45分・8時間超60分、足りない分数）', () => {
+  const end = (d, hm) => Date.parse(L.isoAt(d, hm));
+  // 9:00〜16:00・休憩10分 → 労働6:50。あと35分（45分）
+  let r = L.breakShortfall(day('2026-12-01', '09:00', null, [['12:00', '12:10']]), end('2026-12-01', '16:00'));
+  assert.equal(r.required, 45); assert.equal(r.breakMin, 10); assert.equal(r.need, 35);
+  // 9:00〜15:20・休憩なし → 労働6:20。20分休めば6時間以下になるので、あと20分
+  r = L.breakShortfall(day('2026-12-01', '09:00', null), end('2026-12-01', '15:20'));
+  assert.equal(r.need, 20);
+  // 9:00〜18:30・休憩45分 → 労働8:45。あと15分（60分）
+  r = L.breakShortfall(day('2026-12-01', '09:00', null, [['12:00', '12:45']]), end('2026-12-01', '18:30'));
+  assert.equal(r.required, 60); assert.equal(r.need, 15);
+  // 9:00〜17:50・休憩45分 → 労働8:05。あと5分で8時間以下（45分のまま）でもOK
+  r = L.breakShortfall(day('2026-12-01', '09:00', null, [['12:00', '12:45']]), end('2026-12-01', '17:50'));
+  assert.equal(r.need, 5);
+  // 足りている・6時間以下
+  assert.equal(L.breakShortfall(day('2026-12-01', '09:00', null, [['12:00', '13:00']]), end('2026-12-01', '18:00')), null);
+  assert.equal(L.breakShortfall(day('2026-12-01', '09:00', null), end('2026-12-01', '15:00')), null);
+  // 休憩中のまま退勤：その休憩も数える
+  assert.equal(L.breakShortfall(day('2026-12-01', '09:00', null, [['17:00', null]]), end('2026-12-01', '18:00')), null);
+});
+
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

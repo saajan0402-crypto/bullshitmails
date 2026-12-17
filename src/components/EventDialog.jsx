@@ -4,17 +4,27 @@ import { useBack } from '../back.js';
 import { IconX, IconTrash } from './Icons.jsx';
 import { parseDate, ymd, hm, toLocalISO, addDays } from '../cal.js';
 import { Swatches } from './ColorPicker.jsx';
+import { ScopeChoice, SCOPES } from './RecurScope.jsx';
 
 const api = window.bsm;
 const EMAIL = /^[^@\s,]+@[^@\s,]+\.[^@\s,]+$/;
 const STATUS = { accepted: '参加', declined: '不参加', tentative: '未定', needsAction: '未回答' };
+
+const LAST_CAL = 'bsm.lastCalendar';
+// 新しい予定の追加先：前回選んだカレンダー → メインのカレンダー → 書き込めるもの
+function defaultCalendar(calendars) {
+  let last = null;
+  try { last = localStorage.getItem(LAST_CAL); } catch (e) { /* noop */ }
+  const w = calendars.filter(c => c.writable);
+  return ((last && w.find(c => c.id === last)) || w.find(c => c.primary) || w[0] || {}).id;
+}
 
 function initialForm(event, calendars) {
   const s = parseDate(event.start), e = parseDate(event.end);
   const endForDisplay = event.allDay ? addDays(e, -1) : e; // 終日予定の終了日は「翌日」で持つので表示は1日戻す
   return {
     title: event.title || '',
-    calendarId: event.calendarId || (calendars.find(c => c.primary && c.writable) || calendars.find(c => c.writable) || {}).id,
+    calendarId: event.calendarId || defaultCalendar(calendars),
     allDay: !!event.allDay,
     startDate: ymd(s), startTime: hm(s),
     endDate: ymd(endForDisplay), endTime: hm(e),
@@ -65,30 +75,45 @@ export default function EventDialog({ event, calendars, onClose, onSaved, onDele
 
   // ゲストがいる＝相手にメールが届くので、保存前に必ず確認する
   const newGuests = f.guests.filter(g => !(event.guests || []).some(x => x.email === g));
+  const recurring = !isNew && !!event.recurringEventId;
+  const [scope, setScope] = useState('this');
+  const scopeLabel = recurring ? `（${SCOPES.find(x => x.id === scope).label}）` : '';
   function trySave() {
     setErr('');
     if (guestInput.trim()) { addGuests(guestInput); return; }
     try { build(); } catch (e) { setErr(e.message); return; }
-    if (f.guests.length && (isNew || event.organizerSelf !== false)) { setConfirm({ kind: 'save', count: f.guests.length, fresh: newGuests.length }); return; }
-    save(false);
+    if (recurring) { setConfirm({ kind: 'scope', action: 'save' }); return; }
+    afterScopeSave('this');
+  }
+  function afterScopeSave(sc) {
+    setScope(sc);
+    if (f.guests.length && (isNew || event.organizerSelf !== false)) { setConfirm({ kind: 'save', count: f.guests.length, fresh: newGuests.length, scope: sc }); return; }
+    save(false, sc);
   }
 
-  async function save(notify) {
+  async function save(notify, sc = scope) {
     setBusy(true); setErr('');
     try {
       const times = build();
-      const payload = { ...event, ...times, title: f.title.trim(), calendarId: f.calendarId, location: f.location, description: f.description, guests: f.guests, meet: f.meet, colorId: f.colorId };
-      const saved = isNew ? await api.gcal.create(payload, { notify }) : await api.gcal.update(payload, { notify });
-      onSaved(saved, isNew);
+      const payload = { ...event, ...times, title: f.title.trim(), calendarId: f.calendarId, location: f.location, description: f.description, guests: f.guests, meet: f.meet, colorId: f.colorId,
+        prevStart: event.start, fromCalendarId: isNew ? undefined : event.calendarId };
+      const saved = isNew ? await api.gcal.create(payload, { notify }) : await api.gcal.update(payload, { notify, scope: sc });
+      if (isNew) { try { localStorage.setItem(LAST_CAL, f.calendarId); } catch (e) { /* noop */ } }
+      onSaved(saved, isNew, sc);
     } catch (e) { setErr(e.message); setBusy(false); setConfirm(null); }
   }
 
-  async function remove(notify) {
+  async function remove(notify, sc = scope) {
     setBusy(true); setErr('');
-    try { await api.gcal.remove(event, { notify }); onDeleted(event); } catch (e) { setErr(e.message); setBusy(false); setConfirm(null); }
+    try { await api.gcal.remove(event, { notify, scope: sc }); onDeleted(event, sc); } catch (e) { setErr(e.message); setBusy(false); setConfirm(null); }
   }
 
   function tryDelete() {
+    if (recurring) { setConfirm({ kind: 'scope', action: 'delete' }); return; }
+    afterScopeDelete('this');
+  }
+  function afterScopeDelete(sc) {
+    setScope(sc);
     if ((event.guests || []).length && event.organizerSelf !== false) setConfirm({ kind: 'delete', count: event.guests.length });
     else setConfirm({ kind: 'delete-plain' });
   }
@@ -107,9 +132,13 @@ export default function EventDialog({ event, calendars, onClose, onSaved, onDele
 
         {confirm ? (
           <div className="section">
+            {confirm.kind === 'scope' && (
+              <ScopeChoice action={confirm.action} busy={busy} onBack={() => setConfirm(null)}
+                onChoose={sc => (confirm.action === 'delete' ? afterScopeDelete(sc) : afterScopeSave(sc))} />
+            )}
             {confirm.kind === 'save' && (<>
               <div className="warn-box" style={{ background: 'var(--yellow-soft)', color: 'var(--text)' }}>
-                ゲスト {confirm.count} 人に{isNew ? '招待' : '予定の変更'}メールを送ります。{!isNew && confirm.fresh ? `（新しいゲスト ${confirm.fresh} 人には招待が届きます）` : ''}
+                {scopeLabel}ゲスト {confirm.count} 人に{isNew ? '招待' : '予定の変更'}メールを送ります。{!isNew && confirm.fresh ? `（新しいゲスト ${confirm.fresh} 人には招待が届きます）` : ''}
               </div>
               <div className="dialog-foot">
                 <button className="btn-ghost" onClick={() => setConfirm(null)} disabled={busy}>戻る</button>
@@ -118,7 +147,7 @@ export default function EventDialog({ event, calendars, onClose, onSaved, onDele
               </div>
             </>)}
             {confirm.kind === 'delete' && (<>
-              <div className="warn-box">この予定を削除します。ゲスト {confirm.count} 人にキャンセルを知らせますか？削除は元に戻せません。</div>
+              <div className="warn-box">この予定{scopeLabel}を削除します。ゲスト {confirm.count} 人にキャンセルを知らせますか？削除は元に戻せません。</div>
               <div className="dialog-foot">
                 <button className="btn-ghost" onClick={() => setConfirm(null)} disabled={busy}>戻る</button>
                 <button className="btn-ghost" onClick={() => remove(false)} disabled={busy}>知らせずに削除</button>
@@ -126,7 +155,7 @@ export default function EventDialog({ event, calendars, onClose, onSaved, onDele
               </div>
             </>)}
             {confirm.kind === 'delete-plain' && (<>
-              <div className="warn-box">「{event.title}」を削除します。元に戻せません。</div>
+              <div className="warn-box">「{event.title}」{scopeLabel}を削除します。元に戻せません。</div>
               <div className="dialog-foot">
                 <button className="btn-ghost" onClick={() => setConfirm(null)} disabled={busy}>戻る</button>
                 <button className="btn-danger" onClick={() => remove(false)} disabled={busy}>{busy ? '削除中…' : '削除する'}</button>
@@ -136,6 +165,10 @@ export default function EventDialog({ event, calendars, onClose, onSaved, onDele
           </div>
         ) : (<>
           <input className="event-title" placeholder="タイトルを追加" value={f.title} onChange={e => set({ title: e.target.value })} disabled={readOnly} autoFocus={isNew} aria-label="タイトル" />
+
+          <CalendarPicker calendars={readOnly ? calendars.filter(c => c.id === f.calendarId) : writable} value={f.calendarId}
+            locked={readOnly || recurring} lockedNote={recurring ? '繰り返しの予定はカレンダーを移せません' : ''}
+            label={isNew ? '追加先のカレンダー' : 'カレンダー'} onChange={id => set({ calendarId: id })} />
 
           <div className="event-when">
             <div className="row">
@@ -154,19 +187,11 @@ export default function EventDialog({ event, calendars, onClose, onSaved, onDele
             <label className="opt"><input type="checkbox" checked={f.allDay} disabled={readOnly} onChange={e => set({ allDay: e.target.checked })} />終日</label>
           </div>
 
-          <div className="grid2">
-            <div className="field">
-              <label htmlFor="ev-cal">カレンダー</label>
-              <select id="ev-cal" value={f.calendarId} disabled={readOnly || !isNew} onChange={e => set({ calendarId: e.target.value })}>
-                {(readOnly ? calendars : writable).map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
-              </select>
-            </div>
-            <div className="field">
-              <label htmlFor="ev-loc">場所</label>
-              <div className="ev-loc-row">
-                <input id="ev-loc" value={f.location} disabled={readOnly} onChange={e => set({ location: e.target.value })} placeholder="会議室・住所など" />
-                {firstUrl(f.location) && <button type="button" className="linkish" onClick={() => api.openExternal(firstUrl(f.location))}>開く</button>}
-              </div>
+          <div className="field">
+            <label htmlFor="ev-loc">場所</label>
+            <div className="ev-loc-row">
+              <input id="ev-loc" value={f.location} disabled={readOnly} onChange={e => set({ location: e.target.value })} placeholder="会議室・住所など" />
+              {firstUrl(f.location) && <button type="button" className="linkish" onClick={() => api.openExternal(firstUrl(f.location))}>開く</button>}
             </div>
           </div>
 
@@ -229,7 +254,7 @@ export default function EventDialog({ event, calendars, onClose, onSaved, onDele
             )}
           </div>
 
-          {event.recurring && <div className="detected">繰り返しの予定です。ここでの変更・削除はこの回だけに反映されます。</div>}
+          {recurring && !readOnly && <div className="detected">繰り返しの予定です。保存・削除のときに「この予定のみ／これ以降／すべて」を選べます。</div>}
 
           <div className="dialog-foot">
             {err && <span className="err">{err}</span>}
@@ -298,6 +323,32 @@ function GuestInput({ value, onChange, guests, onAddText, onPick }) {
           ))}
         </ul>
       )}
+    </div>
+  );
+}
+
+// 追加先のカレンダー：色つきのボタンで選ぶ（1つしかなければ名前だけ）
+function CalendarPicker({ calendars, value, onChange, locked, lockedNote, label }) {
+  const cur = calendars.find(c => c.id === value) || calendars[0];
+  if (!cur) return null;
+  if (locked || calendars.length < 2) {
+    return (
+      <div className="cal-pick one">
+        <span className="cal-pick-label">{label}</span>
+        <span className="cal-chip on" style={{ '--c': cur.color }}><span className="dot" style={{ background: cur.color }} />{cur.name}</span>
+        {locked && lockedNote && calendars.length > 1 && <small className="hint">{lockedNote}</small>}
+      </div>
+    );
+  }
+  return (
+    <div className="cal-pick" role="radiogroup" aria-label={label}>
+      <span className="cal-pick-label">{label}</span>
+      {calendars.map(c => (
+        <button key={c.id} type="button" role="radio" aria-checked={c.id === value} className={'cal-chip' + (c.id === value ? ' on' : '')}
+          style={{ '--c': c.color }} onClick={() => onChange(c.id)} title={c.name}>
+          <span className="dot" style={{ background: c.color }} />{c.name}{c.primary && <small>メイン</small>}
+        </button>
+      ))}
     </div>
   );
 }

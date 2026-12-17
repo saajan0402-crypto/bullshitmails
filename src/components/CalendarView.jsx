@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import EventDialog from './EventDialog.jsx';
+import { ScopeDialog } from './RecurScope.jsx';
 import CalendarSetup from './CalendarSetup.jsx';
 import { NotebookLoader, useDelayed } from './Loader.jsx';
 import ColorMenu from './ColorPicker.jsx';
@@ -428,15 +429,21 @@ export default function CalendarView({ settings, status, onStatus, sideWidth, sh
     setDialog(times || { start: toLocalISO(day), end: toLocalISO(addMinutes(day, 60)), allDay: false });
   }
 
-  async function moveEvent(ev, start, end) {
+  const [scopeAsk, setScopeAsk] = useState(null); // 繰り返し予定をドラッグしたとき { ev, start, end }
+  function moveEvent(ev, start, end) {
+    if (ev.recurringEventId) { setScopeAsk({ ev, start, end }); return; }
+    doMove(ev, start, end, 'this');
+  }
+  async function doMove(ev, start, end, scope) {
     const notify = ev.guests.length > 0 && ev.organizerSelf
       ? window.confirm(`「${ev.title}」の時間を ${start.getMonth() + 1}/${start.getDate()} ${hm(start)}〜${hm(end)} に変更します。\n\nゲスト ${ev.guests.length} 人に変更を知らせますか？\nOK：知らせる　／　キャンセル：知らせずに変更`)
       : false;
-    const patch = { ...ev, start: toLocalISO(start), end: toLocalISO(end) };
+    const patch = { ...ev, start: toLocalISO(start), end: toLocalISO(end), prevStart: ev.start };
     setEvents(list => list.map(x => (x.id === ev.id && x.calendarId === ev.calendarId ? patch : x)));
     try {
-      const saved = await api.gcal.move(patch, { notify });
-      setEvents(list => list.map(x => (x.id === ev.id && x.calendarId === ev.calendarId ? saved : x)));
+      const saved = await api.gcal.move(patch, { notify, scope });
+      if (saved && saved.series) reload();
+      else setEvents(list => list.map(x => (x.id === ev.id && x.calendarId === ev.calendarId ? saved : x)));
       showToast(`「${ev.title}」を ${hm(start)}〜${hm(end)} に変更しました${notify ? '（ゲストに通知）' : ''}`);
     } catch (e) { showToast(`変更できませんでした：${e.message}`); reload(); }
   }
@@ -460,14 +467,25 @@ export default function CalendarView({ settings, status, onStatus, sideWidth, sh
     <EventDialog
       event={dialog} calendars={calendars}
       onClose={() => setDialog(null)}
-      onSaved={(saved, isNew) => {
+      onSaved={(saved, isNew, scope) => {
+        const prev = dialog;
         setDialog(null);
-        setEvents(list => (isNew ? [...list, saved] : list.map(x => (x.id === saved.id && x.calendarId === saved.calendarId ? saved : x))));
-        showToast(isNew ? `「${saved.title}」を作成しました` : `「${saved.title}」を保存しました`);
+        if (saved.series) reload();
+        else setEvents(list => (isNew ? [...list, saved] : list.map(x => (x.id === prev.id && x.calendarId === prev.calendarId ? saved : x))));
+        showToast((isNew ? `「${saved.title}」を作成しました` : `「${saved.title}」を保存しました`) + (scope === 'all' ? '（すべての予定）' : scope === 'following' ? '（これ以降の予定）' : ''));
         setTimeout(reload, 800);
       }}
-      onDeleted={ev => { setDialog(null); setEvents(list => list.filter(x => !(x.id === ev.id && x.calendarId === ev.calendarId))); showToast(`「${ev.title}」を削除しました`); }}
+      onDeleted={(ev, scope) => {
+        setDialog(null);
+        setEvents(list => list.filter(x => !(x.id === ev.id && x.calendarId === ev.calendarId)));
+        if (scope === 'all' || scope === 'following') reload();
+        showToast(`「${ev.title}」を削除しました` + (scope === 'all' ? '（すべての予定）' : scope === 'following' ? '（これ以降の予定）' : ''));
+      }}
     />
+  );
+  const scopeEl = scopeAsk && (
+    <ScopeDialog title={`「${scopeAsk.ev.title}」の時間を変更`} action="save" onCancel={() => setScopeAsk(null)}
+      onChoose={sc => { const a = scopeAsk; setScopeAsk(null); doMove(a.ev, a.start, a.end, sc); }} />
   );
   const colorMenuEl = colorMenu && (
     <ColorMenu x={colorMenu.x} y={colorMenu.y} event={colorMenu.ev} calendarColor={calColor(colorMenu.ev)}
@@ -534,7 +552,7 @@ export default function CalendarView({ settings, status, onStatus, sideWidth, sh
           </div>
         )}
         {colorMenuEl}
-        {eventDialog}
+        {eventDialog}{scopeEl}
       </div>
     );
   }
@@ -585,7 +603,7 @@ export default function CalendarView({ settings, status, onStatus, sideWidth, sh
       </section>
 
       {colorMenuEl}
-      {eventDialog}
+      {eventDialog}{scopeEl}
     </div>
   );
 }

@@ -1,8 +1,8 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
-import { IconFilter, IconArchive, IconTrash, IconMail, IconFolder } from './Icons.jsx';
+import { IconFilter, IconArchive, IconTrash, IconMail, IconFolder, IconStar } from './Icons.jsx';
 import { mailboxLabel } from '../util.js';
 
-export default function ContextMenu({ x, y, message, folders, onClose, onRule, onSeen, onArchive, onTrash, onMove }) {
+export default function ContextMenu({ x, y, message, folders, onClose, onRule, onSeen, onStar, onArchive, onTrash, onMove }) {
   const ref = useRef(null);
   const [pos, setPos] = useState({ left: x, top: y });
   const [showFolders, setShowFolders] = useState(false);
@@ -18,6 +18,7 @@ export default function ContextMenu({ x, y, message, folders, onClose, onRule, o
       <button role="menuitem" onClick={run(onRule)}><IconFilter size={15} />このメールの振り分けルールを作る</button>
       <hr />
       <button role="menuitem" onClick={run(onSeen)}><IconMail size={15} />{message.seen ? '未読にする' : '既読にする'}</button>
+      {onStar && <button role="menuitem" onClick={run(onStar)}><IconStar size={15} filled={message.flagged} />{message.flagged ? 'お気に入りから外す' : 'お気に入りに追加'}</button>}
       <button role="menuitem" onClick={run(onArchive)}><IconArchive size={15} />アーカイブ</button>
       <button role="menuitem" onClick={() => setShowFolders(s => !s)}><IconFolder size={15} />フォルダへ移動…</button>
       {showFolders && (

@@ -3,12 +3,13 @@
 const http = require('http');
 const crypto = require('crypto');
 
-function start({ email = 'pandy@gmail.com', seed = [], port = 0, refreshTokens = [] } = {}) {
+function start({ email = 'pandy@gmail.com', seed = [], port = 0, refreshTokens = [], extraCalendars = [] } = {}) {
   const st = {
     challenges: new Map(), codes: new Map(), access: new Set(), refresh: new Set(), log: [],
     calendars: [
       { id: 'primary-cal', summary: email, backgroundColor: '#1C7ED6', primary: true, accessRole: 'owner', timeZone: 'Asia/Tokyo' },
-      { id: 'holidays', summary: '日本の祝日', backgroundColor: '#2B8A3E', accessRole: 'reader', timeZone: 'Asia/Tokyo' }
+      { id: 'holidays', summary: '日本の祝日', backgroundColor: '#2B8A3E', accessRole: 'reader', timeZone: 'Asia/Tokyo' },
+      ...extraCalendars
     ],
     events: new Map() // calId -> Map(id -> event)
   };
@@ -54,7 +55,7 @@ function start({ email = 'pandy@gmail.com', seed = [], port = 0, refreshTokens =
     if (!st.access.has(tok)) return json(res, 401, { error: { message: 'unauthorized' } });
     const api = p.slice('/calendar/v3'.length);
     if (api === '/users/me/calendarList') return json(res, 200, { items: st.calendars });
-    const m = api.match(/^\/calendars\/([^/]+)\/events(?:\/([^/]+))?$/);
+    const m = api.match(/^\/calendars\/([^/]+)\/events(?:\/([^/]+))?(?:\/(instances|move))?$/);
     if (!m) return json(res, 404, {});
     const cal = st.events.get(decodeURIComponent(m[1]));
     if (!cal) return json(res, 404, { error: { message: 'no calendar' } });
@@ -67,25 +68,35 @@ function start({ email = 'pandy@gmail.com', seed = [], port = 0, refreshTokens =
     };
     if (req.method === 'GET' && !id) {
       const tmin = new Date(url.searchParams.get('timeMin')), tmax = new Date(url.searchParams.get('timeMax'));
-      const items = [...cal.values()].filter(e => {
+      const items = [...cal.values()].filter(e => !e.recurrence).filter(e => {
         const s = new Date(e.start.dateTime || e.start.date), en = new Date(e.end.dateTime || e.end.date);
         return en > tmin && s < tmax;
       });
       return json(res, 200, { items });
     }
+    if (m[3] && !cal.has(id)) return json(res, 404, { error: { message: 'not found' } });
+    if (m[3] === 'instances') return json(res, 200, { items: [...cal.values()].filter(e => e.recurringEventId === id) });
+    if (m[3] === 'move' && req.method === 'POST') {
+      const dest = st.events.get(url.searchParams.get('destination'));
+      if (!dest) return json(res, 404, { error: { message: 'no destination' } });
+      const ev = cal.get(id); cal.delete(id); dest.set(id, ev);
+      st.log.push({ op: 'move', id, destination: url.searchParams.get('destination') });
+      return json(res, 200, ev);
+    }
     const body = req.method === 'POST' || req.method === 'PATCH' ? JSON.parse(await readBody(req) || '{}') : null;
     if (req.method === 'POST') {
       const ev = conf({ ...body, id: 'ev-' + crypto.randomBytes(4).toString('hex'), status: 'confirmed', organizer: { self: true }, htmlLink: 'https://calendar.google.com/x' });
       cal.set(ev.id, ev);
-      st.log.push({ op: 'insert', id: ev.id, sendUpdates, conferenceDataVersion: url.searchParams.get('conferenceDataVersion') });
+      st.log.push({ op: 'insert', id: ev.id, sendUpdates, conferenceDataVersion: url.searchParams.get('conferenceDataVersion'), body });
       return json(res, 200, ev);
     }
     if (!cal.has(id)) return json(res, 404, { error: { message: 'not found' } });
+    if (req.method === 'GET') return json(res, 200, cal.get(id));
     if (req.method === 'PATCH') {
       const ev = conf({ ...cal.get(id), ...body });
       if (body.colorId === null) delete ev.colorId;
       cal.set(id, ev);
-      st.log.push({ op: 'patch', id, sendUpdates });
+      st.log.push({ op: 'patch', id, sendUpdates, body });
       return json(res, 200, ev);
     }
     if (req.method === 'DELETE') { cal.delete(id); st.log.push({ op: 'delete', id, sendUpdates }); res.writeHead(204); res.end(); return; }
@@ -105,7 +116,14 @@ if (require.main === module) {
   const at = (n, h, m = 0) => { const d = day(n); d.setHours(h, m); const off = -d.getTimezoneOffset(); const p = x => String(x).padStart(2, '0');
     return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:00${off >= 0 ? '+' : '-'}${p(Math.floor(Math.abs(off) / 60))}:${p(Math.abs(off) % 60)}`; };
   const ymd = n => { const d = day(n); const p = x => String(x).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; };
-  start({ port: Number(process.argv[2] || 4555), refreshTokens: ['rt-seed'], seed: [
+  const rec = [0, 7, 14].map(n => ({ id: `r1_${ymd(n).replace(/-/g, '')}`, recurringEventId: 'r1', summary: '週次定例（繰り返し）',
+    originalStartTime: { dateTime: at(n, 15) }, start: { dateTime: at(n, 15) }, end: { dateTime: at(n, 16) } }));
+  start({ port: Number(process.argv[2] || 4555), refreshTokens: ['rt-seed'],
+    extraCalendars: [{ id: 'team-cal', summary: '箱庭チーム', backgroundColor: '#E8590C', accessRole: 'writer', timeZone: 'Asia/Tokyo' },
+      { id: 'anoma-cal', summary: 'Anomasala 撮影', backgroundColor: '#7048E8', accessRole: 'owner', timeZone: 'Asia/Tokyo' }],
+    seed: [
+    { id: 'r1', summary: '週次定例（繰り返し）', start: { dateTime: at(0, 15), timeZone: 'Asia/Tokyo' }, end: { dateTime: at(0, 16), timeZone: 'Asia/Tokyo' }, recurrence: ['RRULE:FREQ=WEEKLY'] },
+    ...rec,
     { id: 'e1', summary: '定例ミーティング', start: { dateTime: at(0, 10) }, end: { dateTime: at(0, 11) }, attendees: [{ email: 'misaki@example.com', responseStatus: 'accepted' }, { email: 'ken@example.co.jp', responseStatus: 'needsAction' }], hangoutLink: 'https://meet.google.com/abc-defg-hij' },
     { id: 'e2', summary: 'デザインレビュー', start: { dateTime: at(0, 10, 30) }, end: { dateTime: at(0, 12) }, location: '3F 会議室' },
     { id: 'e3', summary: '打ち合わせ（A社）', start: { dateTime: at(1, 14) }, end: { dateTime: at(1, 15, 30) }, location: 'https://zoom.example/j/123456',

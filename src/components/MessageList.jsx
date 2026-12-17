@@ -1,6 +1,6 @@
 import React, { memo, useEffect, useRef, useState } from 'react';
 import { formatTime, msgKey, folderDisplay, sameMsg } from '../util.js';
-import { IconClip } from './Icons.jsx';
+import { IconClip, IconStar } from './Icons.jsx';
 import BulldogLoader, { useDelayed } from './Loader.jsx';
 
 function OtpCopy({ code, onCopy }) {
@@ -19,7 +19,7 @@ const isRecent = (iso, min) => Date.now() - new Date(iso).getTime() < min * 60 *
 
 // 1行ずつ「中身が変わったときだけ」描き直す（5秒ごとの時計や接続状態の更新で数百行を描き直さない）
 // minute は「◯分前」などの表示を1分ごとに更新するためだけに渡す
-const MessageItem = memo(function MessageItem({ k, m, acc, showAcc, isSel, showPreview, onSelect, onCopy, onContext }) {
+const MessageItem = memo(function MessageItem({ k, m, acc, showAcc, isSel, showPreview, onSelect, onCopy, onContext, onStar }) {
   const showOtp = m.otp && isRecent(m.date, 60 * 24);
   return (
     <div
@@ -41,6 +41,8 @@ const MessageItem = memo(function MessageItem({ k, m, acc, showAcc, isSel, showP
       <div className="row">
         <span className="subj">{m.subject}</span>
         {m.hasAttachments && <span className="clip" aria-label="添付あり"><IconClip size={14} /></span>}
+        {onStar && <button className={'row-star' + (m.flagged ? ' on' : '')} aria-pressed={!!m.flagged} aria-label={m.flagged ? 'お気に入りから外す' : 'お気に入りに追加'}
+          title={m.flagged ? 'お気に入りから外す' : 'お気に入りに追加'} onClick={e => { e.stopPropagation(); onStar(m); }}><IconStar size={15} filled={m.flagged} /></button>}
       </div>
       {showOtp
         ? <OtpCopy code={m.otp} onCopy={onCopy} />
@@ -48,9 +50,9 @@ const MessageItem = memo(function MessageItem({ k, m, acc, showAcc, isSel, showP
     </div>
   );
 }, (a, b) => sameMsg(a.m, b.m) && a.acc === b.acc && a.showAcc === b.showAcc && a.isSel === b.isSel && a.showPreview === b.showPreview
-  && a.minute === b.minute && a.onSelect === b.onSelect && a.onCopy === b.onCopy && a.onContext === b.onContext);
+  && a.minute === b.minute && a.onSelect === b.onSelect && a.onCopy === b.onCopy && a.onContext === b.onContext && a.onStar === b.onStar);
 
-export default function MessageList({ width, view, messages, loading, search, accountsById, selected, unreadOnly, showPreview, minute, onToggleUnread, onSelect, onCopy, onContext, onClearSearch }) {
+export default function MessageList({ width, view, messages, loading, search, accountsById, selected, unreadOnly, starOnly, showPreview, minute, onToggleUnread, onToggleStar, onStar, onSelect, onCopy, onContext, onClearSearch }) {
   const ref = useRef(null);
   const selKey = selected && msgKey(selected);
   useEffect(() => {
@@ -62,27 +64,35 @@ export default function MessageList({ width, view, messages, loading, search, ac
   const unreadCount = messages.filter(m => !m.seen).length;
   const showLoader = useDelayed(loading, 300);
   const title = search.results ? `「${search.q}」の検索結果` : view.mailbox === 'INBOX' ? '受信トレイ' : folderDisplay(view.mailbox);
+  const starBtn = onToggleStar && (
+    <button className={'toggle-link star-toggle' + (starOnly ? ' on' : '')} onClick={onToggleStar} aria-pressed={!!starOnly} title="お気に入りだけ表示">
+      <IconStar size={13} filled={starOnly} />お気に入り
+    </button>
+  );
 
   return (
     <section className="card list" aria-label="メール一覧" style={{ width }}>
       <div className="list-head">
         <h2>{title}{!search.results && unreadCount > 0 && <span className="unread-count">未読 {unreadCount}</span>}</h2>
-        {search.results
-          ? <button className="toggle-link" onClick={onClearSearch}>検索を閉じる</button>
-          : <button className={'toggle-link' + (unreadOnly ? ' on' : '')} onClick={onToggleUnread} aria-pressed={unreadOnly}>未読のみ</button>}
+        <span className="list-toggles">
+          {starBtn}
+          {search.results
+            ? <button className="toggle-link" onClick={onClearSearch}>検索を閉じる</button>
+            : <button className={'toggle-link' + (unreadOnly ? ' on' : '')} onClick={onToggleUnread} aria-pressed={unreadOnly}>未読のみ</button>}
+        </span>
       </div>
       <div className="list-body" ref={ref} role="listbox" aria-label={title}>
         {showLoader && <div className="list-loading"><BulldogLoader label={search.busy ? '探してもぐもぐ中…' : 'メールをもぐもぐ中…'} /></div>}
         {messages.length === 0 && !loading && (
           <div className="empty">
-            {search.results ? '見つかりませんでした' : (<><span className="big">Zero BS.</span>ここにメールはありません</>)}
+            {search.results ? '見つかりませんでした' : starOnly ? (<><span className="big">No stars.</span>お気に入りのメールはまだありません<br /><small>☆ を押すとお気に入りに入ります（Gmail のスターと同じです）</small></>) : (<><span className="big">Zero BS.</span>ここにメールはありません</>)}
           </div>
         )}
         {messages.map(m => {
           const key = msgKey(m);
           return (
             <MessageItem key={key} k={key} m={m} acc={accountsById[m.accountId]} showAcc={view.tab === 'all'} isSel={key === selKey}
-              showPreview={showPreview} minute={minute} onSelect={onSelect} onCopy={onCopy} onContext={onContext} />
+              showPreview={showPreview} minute={minute} onSelect={onSelect} onCopy={onCopy} onContext={onContext} onStar={onStar} />
           );
         })}
       </div>

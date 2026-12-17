@@ -18,6 +18,9 @@ export const IconClip = p => <S {...p}><path d="M20 11l-8.5 8.5a5 5 0 0 1-7-7L13
 export const IconX = p => <S {...p}><path d="M6 6l12 12M18 6L6 18" /></S>;
 export const IconFolder = p => <S {...p}><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></S>;
 export const IconDot = p => <S {...p}><circle cx="12" cy="12" r="4" /></S>;
+export const IconStar = ({ filled, ...p }) => (
+  <svg aria-hidden="true" width={p.size || 18} height={p.size || 18} viewBox="0 0 24 24" fill={filled ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth={1.9} strokeLinejoin="round"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z" /></svg>
+);
 export const IconPlus = p => <S {...p}><path d="M12 5v14M5 12h14" /></S>;
 export const IconUp = p => <S {...p}><path d="M12 19V5M6 11l6-6 6 6" /></S>;
 export const IconDown = p => <S {...p}><path d="M12 5v14M6 13l6 6 6-6" /></S>;
@@ -41,7 +44,6 @@ export const IconFolderLight = ({ size = 17 }) => (
 );
 
 export const IconInbox = p => <S {...p}><path d="M4 13l2.5-7h11L20 13v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z" /><path d="M4 13h4.5l1 2h5l1-2H20" /></S>;
-export const IconStar = p => <S {...p}><path d="M12 4l2.4 5 5.4.6-4 3.7 1.1 5.4L12 16l-4.9 2.7 1.1-5.4-4-3.7 5.4-.6z" /></S>;
 export const IconSend = p => <S {...p}><path d="M4 12l16-7-6 15-3-6z" /><path d="M11 14l9-9" /></S>;
 export const IconDraft = p => <S {...p}><path d="M6 3h9l4 4v14H6z" /><path d="M14 3v5h5" /></S>;
 export const IconBan = p => <S {...p}><circle cx="12" cy="12" r="8" /><path d="M6.5 6.5l11 11" /></S>;

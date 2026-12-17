@@ -237,7 +237,8 @@ class AccountConnection extends EventEmitter {
 
   async fetchRange(client, range, mailbox, byUid) {
     const msgs = [];
-    for await (const m of client.fetch(range, { uid: true, flags: true, envelope: true, bodyStructure: true, internalDate: true }, byUid ? { uid: true } : undefined)) msgs.push(m);
+    // 別の接続での変更（フラグだけの通知）が混ざることがあるので、uid と封筒のあるものだけ使う
+    for await (const m of client.fetch(range, { uid: true, flags: true, envelope: true, bodyStructure: true, internalDate: true }, byUid ? { uid: true } : undefined)) if (m && m.uid && m.envelope) msgs.push(m);
     return this.summarize(client, msgs, mailbox);
   }
 
@@ -536,6 +537,32 @@ class AccountConnection extends EventEmitter {
     this.markSeenInCache(path, uid, seen);
     const d = this.bodyCache.get(this.cacheKey(path, uid));
     if (d) d.seen = seen;
+  }
+
+  /** お気に入り（IMAP の \\Flagged。Gmail ではスター）を付ける／外す */
+  async setFlagged(path, uid, flagged) {
+    await this.withMailbox(path, c => flagged
+      ? c.messageFlagsAdd(String(uid), ['\\Flagged'], { uid: true })
+      : c.messageFlagsRemove(String(uid), ['\\Flagged'], { uid: true }));
+    const c = this.deps.store.readCache(this.id, path);
+    if (c) {
+      const m = c.messages.find(x => x.uid === uid);
+      if (m) { m.flagged = flagged; this.deps.store.writeCache(this.id, path, c); }
+    }
+    const d = this.bodyCache.get(this.cacheKey(path, uid));
+    if (d) d.flagged = flagged;
+    return flagged;
+  }
+
+  /** お気に入りの一覧（一覧に読み込んでいない古いメールも、サーバーから探す。新しい300通まで） */
+  async listFlagged(path) {
+    return this.withMailbox(path, async c => {
+      const uids = ((await c.search({ flagged: true }, { uid: true })) || []).sort((a, b) => b - a).slice(0, 300);
+      if (!uids.length) return [];
+      const list = await this.fetchRange(c, uids.join(','), path, true);
+      const want = new Set(uids);
+      return list.filter(m => m.flagged && want.has(m.uid)).sort((a, b) => new Date(b.date) - new Date(a.date));
+    });
   }
 
   async move(path, uids, dest) {

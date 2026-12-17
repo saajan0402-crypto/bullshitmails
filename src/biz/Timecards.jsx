@@ -4,7 +4,7 @@ import { TimecardLoader, ChartLoader } from '../components/Loader.jsx';
 import { biz, useBizSession, downloadCsv, refreshSession } from './api.js';
 import BizSetup from './BizSetup.jsx';
 import * as L from './labor.js';
-import { DayDialog, LeaveDialog, GrantDialog, ConfirmDialog, HolidayDialog, dateLabel } from './BizDialogs.jsx';
+import { Dialog, DayDialog, LeaveDialog, GrantDialog, ConfirmDialog, HolidayDialog, dateLabel } from './BizDialogs.jsx';
 import { TeamTab, MonthTab, AlertsTab, MembersTab, CompanyTab, AlertList } from './TimecardsAdmin.jsx';
 import { Stat, MonthPicker } from './ui.jsx';
 import AlertDetail from './AlertDetail.jsx';
@@ -87,11 +87,15 @@ function Timecards({ me, mobile, theme, onTheme, showToast }) {
   }, [ctx, bucket]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const run = async (fn, okMsg) => {
-    try { const r = await fn(); if (okMsg) showToast(typeof okMsg === 'function' ? okMsg(r) : okMsg); await load(); return r; } catch (e) { showToast(e.message); throw e; }
+    try { const r = await fn(); if (okMsg) showToast(typeof okMsg === 'function' ? okMsg(r) : okMsg); await load(); return r; } catch (e) { if (!e.quiet) showToast(e.message); throw e; }
   };
   const act = {
-    punch: kind => run(async () => {
-      const r = await biz('POST', '/api/punch', { kind });
+    punch: (kind, extra) => run(async () => {
+      let r;
+      try { r = await biz('POST', '/api/punch', { kind, ...(extra || {}) }); } catch (e) {
+        if (e.data && e.data.code === 'break_short') { e.quiet = true; } // 画面で「休憩を入れて退勤」を出す
+        throw e;
+      }
       setData(d => ({ ...d, days: [...d.days.filter(x => !(x.userId === myId && x.date === r.day.date)), r.day] }));
       return r;
     }, () => `${{ in: '出勤', out: '退勤', break_start: '休憩に入りました', break_end: '休憩から戻りました' }[kind]}（${L.jstHM(Date.now())}）`),
@@ -103,13 +107,13 @@ function Timecards({ me, mobile, theme, onTheme, showToast }) {
     deleteDay: (userId, date) => run(() => biz('PUT', `/api/admin/days/${userId}/${date}`, { in: null, out: null, breaks: [] }), 'この日の記録を消しました'),
     leave: (userId, f) => admin
       ? run(() => biz('POST', '/api/admin/leaves', { userId, ...f }), '休暇を登録しました')
-      : run(() => biz('POST', '/api/requests', { type: 'leave', date: f.date, payload: { kind: f.kind, unit: f.unit, hours: f.hours }, reason: f.reason }), '休暇を申請しました'),
+      : run(() => biz('POST', '/api/leaves', { date: f.date, kind: f.kind, unit: f.unit, hours: f.hours }), '休暇を登録しました'),
     setHoliday: async (userId, date, kind, note) => {
       // すぐ画面に出してから送る（承認はいらない）
       setData(d => ({ ...d, holidays: [...(d.holidays || []).filter(h => !(h.userId === userId && h.date === date)), ...(kind ? [{ userId, date, kind, note }] : [])] }));
       try { await biz('PUT', userId === myId ? `/api/holidays/${date}` : `/api/admin/holidays/${userId}/${date}`, { kind, note }); } catch (e) { showToast(e.message); load(); }
     },
-    deleteLeave: id => run(() => biz('DELETE', `/api/admin/leaves/${id}`), '休暇を取り消しました'),
+    deleteLeave: id => run(() => biz('DELETE', admin ? `/api/admin/leaves/${id}` : `/api/leaves/${id}`), '休暇を取り消しました'),
     grant: (userId, f) => run(() => biz('POST', '/api/admin/grants', { userId, ...f }), '有給を付与しました'),
     deleteGrant: id => run(() => biz('DELETE', `/api/admin/grants/${id}`), '付与を取り消しました'),
     restoreGrant: id => run(() => biz('POST', `/api/admin/grants/${id}/restore`), '付与を戻しました'),
@@ -222,7 +226,13 @@ function HomeTab({ ctx, p, now, alerts, act, pending, goto, myId, mobile, openAl
   const sum = L.monthSummary({ user: p.user, days: p.days, leaves: p.leaves, holidays: p.holidays, settings: ctx.settings, ym, now });
   const ledger = L.leaveLedger({ grants: p.grants, leaves: p.leaves, dailyHours: p.user.dailyHours || ctx.settings.stdHoursPerDay, today: L.jstDate(now), expireMonths: ctx.settings.leaveExpireMonths });
   const five = L.fiveDayStatus({ grants: p.grants, leaves: p.leaves, today: L.jstDate(now), warnMonths: ctx.settings.fiveDayWarnMonths }).filter(f => f.windowEnd > L.jstDate(now)).pop();
-  const press = async kind => { setBusy(true); try { await act.punch(kind); } catch (e) { /* toast済み */ } finally { setBusy(false); } };
+  const [short, setShort] = useState(null); // 退勤しようとしたら休憩が足りなかった
+  const press = async (kind, extra) => {
+    setBusy(true);
+    try { await act.punch(kind, extra); setShort(null); return true; }
+    catch (e) { if (e.data && e.data.code === 'break_short') setShort(e.data); return false; /* ほかはトースト済み */ }
+    finally { setBusy(false); }
+  };
   const d = new Date(now);
   const label = { off: '勤務外', work: '勤務中', break: '休憩中', done: '退勤済み' }[st.state];
   const todayLeaves = p.leaves.filter(l => l.date === L.jstDate(now));
@@ -268,8 +278,11 @@ function HomeTab({ ctx, p, now, alerts, act, pending, goto, myId, mobile, openAl
             {events.map(([k, t, e], i) => <li key={i} className={k === '休憩' ? 'brk' : ''}><span className="bz-tl-k">{k}</span><span className="bz-tl-t">{L.jstHM(t)}{e ? `–${e === 'now' ? '' : L.jstHM(e)}` : ''}</span></li>)}
           </ol>
         )}
-        <div className="bz-punch-note">打刻はサーバーの時刻で記録します。押し忘れ・押し間違いは「勤務表」の日付を押して直せます。</div>
+        <div className="bz-punch-note">打刻はサーバーの時刻で記録します。押し忘れ・押し間違いは「勤務表」の日付を押して直せます。休憩が法定（6時間超は45分・8時間超は60分）より短いと退勤できません。</div>
       </section>
+      {short && <BreakShortDialog info={short} onClose={() => setShort(null)}
+        onTakeBreak={async () => { setShort(null); await press('break_start'); }}
+        onSubmit={brk => press('out', { addBreaks: [brk] })} />}
 
       <div className="bz-col">
         <section className="card bz-panel">
@@ -417,7 +430,7 @@ function LeaveTab({ ctx, p, now, admin, myId, act, setDialog, picker, mobile }) 
         <div className="spacer" />
         {admin && <button className="btn" onClick={() => setDialog(<GrantDialog who={p.user.name} onClose={() => setDialog(null)} onSubmit={f => act.grant(p.user.id, f)} />)}>付与を追加</button>}
         <button className="btn" onClick={csv}>有給管理簿（CSV）</button>
-        {(admin || self) && <button className="btn-sticker" onClick={() => setDialog(<LeaveDialog who={p.user.name} admin={admin} balance={ledger.balance} onClose={() => setDialog(null)} onSubmit={f => act.leave(p.user.id, f)} />)}>{admin ? '休暇を登録' : '休暇を申請'}</button>}
+        {(admin || self) && <button className="btn-sticker" onClick={() => setDialog(<LeaveDialog who={p.user.name} admin={admin} balance={ledger.balance} onClose={() => setDialog(null)} onSubmit={f => act.leave(p.user.id, f)} />)}>休暇を登録</button>}
       </div>
       <div className={mobile ? 'bz-col' : 'bz-grid2'}>
         <section className="card bz-panel">
@@ -470,7 +483,7 @@ function LeaveTab({ ctx, p, now, admin, myId, act, setDialog, picker, mobile }) 
         <ul className="bz-list">
           {history.map(l => (
             <li key={l.id}><span>{dateLabel(l.date)} <small>{l.date.slice(0, 4)}</small></span><span>{L.leaveLabel(l)}</span>
-              {admin && <button className="linkish" onClick={() => setDialog(<ConfirmDialog title="この休暇を取り消しますか？" body={`${dateLabel(l.date)} ${L.leaveLabel(l)}`} okLabel="取り消す" danger onClose={() => setDialog(null)} onOk={() => act.deleteLeave(l.id)} />)}>取り消す</button>}</li>
+              {(admin || (self && l.createdBy === myId)) && <button className="linkish" onClick={() => setDialog(<ConfirmDialog title="この休暇を取り消しますか？" body={`${dateLabel(l.date)} ${L.leaveLabel(l)}`} okLabel="取り消す" danger onClose={() => setDialog(null)} onOk={() => act.deleteLeave(l.id)} />)}>取り消す</button>}</li>
           ))}
         </ul>
       </section>
@@ -533,5 +546,57 @@ function RejectDialog({ onClose, onOk }) {
   return (
     <ConfirmDialog title="申請を却下しますか？" okLabel="却下する" danger onClose={onClose} onOk={() => onOk(c)}
       body={<span className="field"><input aria-label="却下の理由" value={c} onChange={e => setC(e.target.value)} placeholder="理由（任意・本人に表示されます）" /></span>} />
+  );
+}
+
+// 退勤しようとしたら休憩が足りない：取り忘れた休憩を入れて退勤する／いまから休憩する
+function BreakShortDialog({ info, onClose, onSubmit, onTakeBreak }) {
+  const inMs = Date.parse(info.clockIn), nowMs = Date.now();
+  const taken = (info.breaks || []).map(b => [Date.parse(b.s), Date.parse(b.e)]);
+  const free = (s, e) => !taken.some(([a, b]) => s < b && a < e);
+  // 初期値：12:00 から（勤務時間内で、ほかの休憩と重ならなければ）。だめなら勤務の真ん中あたり
+  const guess = () => {
+    const len = info.need * 60000;
+    const noon = L.dateStartMs(L.jstDate(inMs)) + 12 * 3600e3;
+    for (const s of [noon, inMs + Math.floor((nowMs - inMs - len) / 2), inMs + 60 * 60000]) {
+      const t = Math.round(s / 300000) * 300000;
+      if (t >= inMs && t + len <= nowMs && free(t, t + len)) return t;
+    }
+    return Math.max(inMs, nowMs - len);
+  };
+  const [start, setStart] = useState(() => L.jstHM(guess()));
+  const [mins, setMins] = useState(info.need);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const date = L.jstDate(inMs);
+  const sIso = () => {
+    let iso = L.isoAt(date, start);
+    if (Date.parse(iso) < inMs) iso = L.isoAt(date, start, 1); // 日付をまたぐ勤務
+    return iso;
+  };
+  const submit = async () => {
+    setErr('');
+    const s = Date.parse(sIso()), e = s + Number(mins) * 60000;
+    if (!(Number(mins) > 0)) { setErr('休憩の長さを入れてください'); return; }
+    if (s < inMs || e > nowMs) { setErr(`休憩は出勤（${L.jstHM(inMs)}）から今までの間で入れてください`); return; }
+    if (!free(s, e)) { setErr('ほかの休憩と時間が重なっています'); return; }
+    setBusy(true);
+    const ok = await onSubmit({ s: new Date(s).toISOString(), e: new Date(e).toISOString() });
+    setBusy(false);
+    if (!ok) setErr('まだ足りないか、退勤できませんでした。時間を見直してください');
+  };
+  return (
+    <Dialog title="休憩が足りないため退勤できません" sticker="休憩" onClose={onClose}
+      sub={`今日の労働 ${L.fmtHM(info.workMin)}・休憩 ${info.breakMin}分。労働が6時間を超えると45分、8時間を超えると60分の休憩が必要です。あと ${info.need}分 足りません。`}
+      foot={<>{err && <span className="err">{err}</span>}
+        <button className="btn-ghost" onClick={onClose} disabled={busy}>やめる</button>
+        <button className="btn" onClick={onTakeBreak} disabled={busy}>いまから休憩する</button>
+        <button className="btn-sticker" onClick={submit} disabled={busy}>{busy ? '退勤しています…' : '休憩を入れて退勤'}</button></>}>
+      <div className="bz-muted">休憩ボタンを押し忘れていた場合は、実際に休んだ時間を入れてください。</div>
+      <div className="grid2">
+        <div className="field"><label htmlFor="bs-start">休憩の開始</label><input id="bs-start" type="time" step="300" value={start} onChange={e => setStart(e.target.value)} /></div>
+        <div className="field"><label htmlFor="bs-min">長さ（分）</label><input id="bs-min" type="number" min="1" max="300" step="5" value={mins} onChange={e => setMins(e.target.value)} /></div>
+      </div>
+    </Dialog>
   );
 }

@@ -60,6 +60,8 @@ function createService(env) {
       return manager.conn(accountId).getMessage(mailbox, uid);
     },
     'mail:setSeen': (accountId, mailbox, uid, seen) => manager.conn(accountId).setSeen(mailbox, uid, seen),
+    'mail:setFlagged': (accountId, mailbox, uid, flagged) => manager.conn(accountId).setFlagged(mailbox, uid, flagged),
+    'mail:flagged': (accountId, mailbox) => manager.conn(accountId).listFlagged(mailbox),
     'mail:move': (accountId, mailbox, uid, dest) => manager.conn(accountId).move(mailbox, uid, dest),
     'mail:archive': (accountId, mailbox, uid) => manager.conn(accountId).archive(mailbox, uid),
     'mail:trash': (accountId, mailbox, uid) => manager.conn(accountId).trash(mailbox, uid),

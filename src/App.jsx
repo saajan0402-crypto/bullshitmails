@@ -16,7 +16,7 @@ import TodoView from './todo/TodoView.jsx';
 import './todo/todo.css';
 import TimecardsView from './biz/Timecards.jsx';
 import ProjectsView from './biz/Projects.jsx';
-import { IconMail, IconTrash, IconArchive, IconFolderLight, IconFilter, IconPen, IconInbox, IconBox } from './components/Icons.jsx';
+import { IconMail, IconTrash, IconArchive, IconFolderLight, IconFilter, IconPen, IconInbox, IconBox, IconStar } from './components/Icons.jsx';
 import { modeInfo, msgKey, stripRe, fmtAddr, formatFull, folderDisplay, mailboxLabel, buildFolderTree, SPECIAL_ORDER } from './util.js';
 import { MOBILE } from './platform.js';
 import { useBack } from './back.js';
@@ -49,6 +49,8 @@ export default function App() {
   const [messages, setMessages] = useState([]);
   const [loading, setLoading] = useState(false);
   const [unreadOnly, setUnreadOnly] = useState(false);
+  const [starOnly, setStarOnly] = useState(false); // お気に入りだけ
+  const [starExtra, setStarExtra] = useState([]); // 一覧に読み込んでいない古いお気に入り（サーバーから）
   const [search, setSearch] = useState({ q: '', results: null, busy: false });
   const [selected, setSelected] = useState(null);
   const [detail, setDetail] = useState(null);
@@ -220,10 +222,27 @@ export default function App() {
     return () => clearTimeout(t);
   }, [messages, search.results]);
 
+  // お気に入りだけ：サーバーにある古いお気に入りも探して足す
+  useEffect(() => {
+    if (!starOnly || !boot || !api.flagged) { setStarExtra([]); return undefined; }
+    let alive = true;
+    const targets = view.tab === 'all'
+      ? accounts.filter(a => view.mailbox === INBOX || (mailboxes[a.id] || []).some(mb => mb.path === view.mailbox)).map(a => a.id)
+      : [view.tab];
+    Promise.all(targets.map(id => api.flagged(id, view.mailbox).catch(() => [])))
+      .then(lists => { if (alive) setStarExtra(lists.flat()); });
+    return () => { alive = false; };
+  }, [starOnly, view, boot, accounts.length]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const shown = useMemo(() => {
-    const base = search.results || messages;
-    return unreadOnly ? base.filter(m => !m.seen || (selected && msgKey(m) === msgKey(selected))) : base;
-  }, [messages, search.results, unreadOnly, selected]);
+    let base = search.results || messages;
+    const keep = m => selected && msgKey(m) === msgKey(selected);
+    if (starOnly) {
+      const seenKeys = new Set(base.map(msgKey));
+      base = base.concat(search.results ? [] : starExtra.filter(m => !seenKeys.has(msgKey(m)))).filter(m => m.flagged || keep(m)).sort(byDate);
+    }
+    return unreadOnly ? base.filter(m => !m.seen || keep(m)) : base;
+  }, [messages, search.results, unreadOnly, starOnly, starExtra, selected]);
 
   const removeFromList = useCallback(m => {
     const key = msgKey(m);
@@ -247,6 +266,19 @@ export default function App() {
     async archive(m) { removeFromList(m); try { await api.archive(m.accountId, m.mailbox, m.uid); showToast('アーカイブしました'); } catch (e) { showToast(`失敗：${e.message}`); loadView(viewRef.current); } },
     async trash(m) { removeFromList(m); try { await api.trash(m.accountId, m.mailbox, m.uid); showToast('ゴミ箱に移動しました'); } catch (e) { showToast(`失敗：${e.message}`); loadView(viewRef.current); } },
     async move(m, dest) { removeFromList(m); try { await api.move(m.accountId, m.mailbox, m.uid, dest); showToast(`「${folderDisplay(dest)}」に移動しました`); } catch (e) { showToast(`失敗：${e.message}`); loadView(viewRef.current); } },
+    async toggleFlag(m) {
+      const flagged = !m.flagged;
+      const upd = list => list.map(x => (msgKey(x) === msgKey(m) ? { ...x, flagged } : x));
+      setMessages(upd); setStarExtra(upd);
+      setSearch(s => (s.results ? { ...s, results: upd(s.results) } : s));
+      setSelected(sel => (sel && msgKey(sel) === msgKey(m) ? { ...sel, flagged } : sel));
+      try { await api.setFlagged(m.accountId, m.mailbox, m.uid, flagged); showToast(flagged ? 'お気に入りに追加しました' : 'お気に入りから外しました'); }
+      catch (e) {
+        const back = list => list.map(x => (msgKey(x) === msgKey(m) ? { ...x, flagged: !flagged } : x));
+        setMessages(back); setStarExtra(back);
+        showToast(`失敗：${e.message}`);
+      }
+    },
     async toggleSeen(m) {
       const seen = !m.seen;
       setMessages(list => list.map(x => (msgKey(x) === msgKey(m) ? { ...x, seen } : x)));
@@ -336,6 +368,7 @@ export default function App() {
   const rowCb = useMemo(() => ({
     copy: t => actRef.current.copy(t),
     archive: m => actRef.current.archive(m),
+    star: m => actRef.current.toggleFlag(m),
     long: m => msgLongRef.current && msgLongRef.current(m),
     context: (e, m) => { e.preventDefault(); e.stopPropagation(); setMenu(null); setCtx({ x: e.clientX, y: e.clientY, m }); }
   }), []);
@@ -366,6 +399,7 @@ export default function App() {
       else if (e.key === 'ArrowUp' || e.key === 'k') { e.preventDefault(); const n = shown[idx - 1]; if (n) setSelected(n); }
       else if (selected && e.key === 'Delete') act.trash(selected);
       else if (selected && e.key === 'e') act.archive(selected);
+      else if (selected && e.key === 's') act.toggleFlag(selected);
       else if (detail && e.key === 'r') act.reply(detail, false);
     };
     window.addEventListener('keydown', onKey);
@@ -502,6 +536,7 @@ export default function App() {
       title: m.subject || '(件名なし)',
       items: [
         { label: m.seen ? '未読にする' : '既読にする', icon: <IconMail size={18} />, onClick: () => act.toggleSeen(m) },
+        { label: m.flagged ? 'お気に入りから外す' : 'お気に入りに追加', icon: <IconStar size={18} filled={m.flagged} />, onClick: () => act.toggleFlag(m) },
         { label: 'アーカイブ', icon: <IconArchive size={18} />, onClick: () => act.archive(m) },
         { label: 'フォルダへ移動…', icon: <IconFolderLight size={18} />, keepOpen: true, onClick: () => moveSheet(m) },
         { label: '削除', icon: <IconTrash size={18} />, danger: true, onClick: () => act.trash(m) },
@@ -592,8 +627,8 @@ export default function App() {
             settings={settings} unreadOnly={unreadOnly} refreshing={refreshing} act={act} theme={theme} onTheme={onTheme}
             update={update} onInstallUpdate={() => api.installUpdate()}
             onTab={tab => setView({ tab, mailbox: INBOX })}
-            onOpen={setSelected} onMessageLong={rowCb.long} onCopy={rowCb.copy} onArchive={rowCb.archive} minute={minute}
-            onToggleUnread={() => setUnreadOnly(x => !x)}
+            onOpen={setSelected} onMessageLong={rowCb.long} onCopy={rowCb.copy} onArchive={rowCb.archive} onStar={rowCb.star} minute={minute}
+            onToggleUnread={() => setUnreadOnly(x => !x)} starOnly={starOnly} onToggleStar={() => setStarOnly(x => !x)}
             onClearSearch={() => setSearch({ q: '', results: null, busy: false })}
             onFixPassword={a => setAccountDialog({ account: a, needsPassword: true })}
             setSheet={setSheet} setDrawer={setDrawer}
@@ -667,7 +702,7 @@ export default function App() {
             width={listW}
             view={view} messages={shown} loading={loading || search.busy} search={search}
             accountsById={accountsById} selected={selected} unreadOnly={unreadOnly} showPreview={!!settings.showPreview} minute={minute}
-            onToggleUnread={() => setUnreadOnly(x => !x)}
+            onToggleUnread={() => setUnreadOnly(x => !x)} starOnly={starOnly} onToggleStar={() => setStarOnly(x => !x)} onStar={rowCb.star}
             onSelect={setSelected}
             onCopy={rowCb.copy}
             onContext={rowCb.context}
@@ -681,6 +716,7 @@ export default function App() {
             onReply={d => act.reply(d, false)} onReplyAll={d => act.reply(d, true)} onForward={act.forward}
             onArchive={() => act.archive(selected)} onTrash={() => act.trash(selected)}
             onUnread={() => { act.toggleSeen({ ...selected, seen: true }); setSelected(null); }}
+            onStar={() => act.toggleFlag(selected)}
             onMakeRule={() => act.makeRule(selected)}
             onCopy={act.copy}
             onSaveAttachment={i => api.saveAttachment(selected.accountId, selected.mailbox, selected.uid, i).catch(e => showToast(e.message))}
@@ -695,6 +731,7 @@ export default function App() {
           onClose={() => setCtx(null)}
           onRule={() => act.makeRule(ctx.m)}
           onSeen={() => act.toggleSeen(ctx.m)}
+          onStar={() => act.toggleFlag(ctx.m)}
           onArchive={() => act.archive(ctx.m)}
           onTrash={() => act.trash(ctx.m)}
           onMove={dest => act.move(ctx.m, dest)}
