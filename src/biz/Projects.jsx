@@ -82,8 +82,8 @@ function Projects({ me, mobile, theme, onTheme, showToast }) {
   for (const p of inCat) {
     if (p.status === 'lost') continue;
     const t = totals(p.mm, monthSet);
-    if (CONFIRMED.has(p.status)) { fySum.conf.revenue += t.revenue; fySum.conf.cost += t.cost; fySum.conf.profit += t.profit; }
-    else if (p.status === 'lead') { fySum.lead.revenue += t.revenue * p.probability / 100; fySum.lead.profit += t.profit * p.probability / 100; }
+    fySum.conf.revenue += t.confRev; fySum.conf.cost += t.confCost; fySum.conf.profit += t.confProfit;
+    fySum.lead.revenue += t.fcWRev; fySum.lead.profit += t.fcWProfit;
     if (t.revenue || t.cost) fySum.count++;
   }
 
@@ -227,7 +227,7 @@ function Monthly({ list, months, fyPicker, mobile }) {
           </table>
         </div>
       )}
-      <div className="bz-muted">確定 ＝ 受注・進行中・完了の案件。見込みは「売上 × 確度」で加重して足しています。失注は数えません。</div>
+      <div className="bz-muted">確定 ＝ 受注・進行中・完了の案件のうち「確定」の月。見込み ＝ 見込みの案件と、確定の案件で「見込み」にした月で、「売上 × 確度」で加重して足しています。失注は数えません。</div>
     </>
   );
 }
@@ -287,16 +287,22 @@ function Matrix({ list, months, fyPicker, onOpen, userName }) {
                   <tr key={p.id} className="click" onClick={() => onOpen(p)}>
                     <td><b>{p.name}</b><StatusChip s={p.status} prob={p.probability} /></td>
                     <td className="bz-mx-cat">{p.category ? <span className={'bz-cat-chip c' + CATEGORIES.indexOf(p.category)}>{p.category}</span> : <span className="bz-muted">—</span>}</td>
-                    {months.map(ym => <td key={ym} className="num">{by[ym] ? <>{man(by[ym].revenue)}<small className={'bz-sub' + (by[ym].revenue - by[ym].cost < 0 ? ' minus' : '')}>{man(by[ym].revenue - by[ym].cost)}</small></> : ''}</td>)}
+                    {months.map(ym => { const c = by[ym]; if (!c) return <td key={ym} className="num" />;
+                      const kind = c.fcRev || c.fcCost ? (c.confRev || c.confCost ? 'mix' : 'fc') : 'conf';
+                      return (
+                        <td key={ym} className={'num bz-cell-' + kind} title={kind === 'conf' ? '確定' : kind === 'fc' ? `見込み ${yen(c.fcRev)}` : `確定 ${yen(c.confRev)}＋見込み ${yen(c.fcRev)}`}>
+                          {man(c.revenue)}{kind !== 'conf' && <i className="bz-fc-mark">{kind === 'fc' ? '見込' : '一部見込'}</i>}
+                          <small className={'bz-sub' + (c.revenue - c.cost < 0 ? ' minus' : '')}>{man(c.revenue - c.cost)}</small>
+                        </td>
+                      ); })}
                     <td className="num"><b>{man(t.revenue)}</b><small className="bz-sub">{man(t.profit)}</small></td>
                   </tr>
                 );
               })}
             </tbody>
             <tfoot>
-              {[['確定', p => CONFIRMED.has(p.status)], ['見込み', p => p.status === 'lead']].map(([label, fn]) => {
-                const ps = rows.filter(fn);
-                const cell = ym => ps.reduce((a, p) => { const m = p.mm.find(x => x.ym === ym); return m ? { r: a.r + m.revenue, c: a.c + m.cost } : a; }, { r: 0, c: 0 });
+              {[['確定', 'confRev', 'confCost'], ['見込み', 'fcRev', 'fcCost']].map(([label, kr, kc]) => {
+                const cell = ym => rows.reduce((a, p) => { const m = p.mm.find(x => x.ym === ym); return m ? { r: a.r + m[kr], c: a.c + m[kc] } : a; }, { r: 0, c: 0 });
                 const all = months.reduce((a, ym) => { const c = cell(ym); return { r: a.r + c.r, c: a.c + c.c }; }, { r: 0, c: 0 });
                 return (
                   <tr key={label}><td>{label}の合計</td><td className="bz-mx-cat" />
@@ -308,7 +314,7 @@ function Matrix({ list, months, fyPicker, onOpen, userName }) {
           </table>
         </div>
       )}
-      <div className="bz-muted">上段が売上、下段が粗利（万円）。見込みの案件は確度をかけずにそのままの金額です。</div>
+      <div className="bz-muted">上段が売上、下段が粗利（万円）。「見込」は見込みの金額（確度をかけずにそのまま）。進行中の案件でも、先の月を「見込み」にしておくと見込みの合計に入ります。</div>
     </>
   );
 }
@@ -333,25 +339,40 @@ function ProjectDialog({ project, users, me, defaultCategory, onClose, onSaved, 
   const [confirmDel, setConfirmDel] = useState(false);
   const set = (k, v) => setF(x => ({ ...x, [k]: v }));
   const setMonth = (i, k, v) => setF(x => ({ ...x, monthsText: x.monthsText.map((m, j) => (j === i ? { ...m, [k]: v } : m)) }));
-  const nums = f.monthsText.map(m => ({ ym: m.ym, revenue: parseAmt(m.revenue), cost: parseAmt(m.cost) }));
+  const confirmed = CONFIRMED.has(f.status); // 確定の案件だけ、月ごとに「確定／見込み」を選べる
+  const nums = (() => {
+    const rows = f.monthsText.map(m => ({ ym: m.ym, revenue: parseAmt(m.revenue), cost: parseAmt(m.cost), ...(confirmed && m.fc ? { fc: true, prob: m.prob ?? 100 } : {}) }));
+    if (confirmed) return rows;
+    // 見込み・失注に戻したとき：同じ月の確定・見込みの行は1行に足し合わせる
+    const split = new Set(f.monthsText.filter(m => m.fc).map(m => m.ym)), by = new Map(), out = [];
+    for (const r of rows) { const x = split.has(r.ym) && by.get(r.ym); if (x) { x.revenue += r.revenue; x.cost += r.cost; continue; } if (split.has(r.ym)) by.set(r.ym, r); out.push(r); }
+    return out;
+  })();
+  const fcCount = confirmed ? nums.filter(m => m.fc).length : 0;
+  const tc = nums.reduce((a, m) => (m.fc ? { ...a, fr: a.fr + m.revenue, fc: a.fc + m.cost } : { ...a, cr: a.cr + m.revenue, cc: a.cc + m.cost }), { cr: 0, cc: 0, fr: 0, fc: 0 });
+  const thisYm = jstDate().slice(0, 7);
+  const futureToFc = () => set('monthsText', f.monthsText.map(m => (m.ym > thisYm ? { ...m, fc: true, prob: m.prob ?? 100 } : { ...m, fc: false })));
   const t = nums.reduce((a, m) => ({ revenue: a.revenue + m.revenue, cost: a.cost + m.cost }), { revenue: 0, cost: 0 });
   const addMonth = () => {
     const last = f.monthsText.map(m => m.ym).sort().pop();
-    set('monthsText', [...f.monthsText, { ym: last ? addYm(last, 1) : jstDate().slice(0, 7), revenue: '', cost: '' }]);
+    const ym = last ? addYm(last, 1) : jstDate().slice(0, 7);
+    set('monthsText', [...f.monthsText, { ym, revenue: '', cost: '', ...(confirmed && ym > thisYm ? { fc: true, prob: 100 } : {}) }]);
   };
   const applyBulk = () => {
     if (!bulk.from || !bulk.to || bulk.to < bulk.from) return;
     const add = [];
-    for (let ym = bulk.from; ym <= bulk.to; ym = addYm(ym, 1)) add.push({ ym, revenue: fmtAmt(parseAmt(bulk.revenue)), cost: fmtAmt(parseAmt(bulk.cost)) });
-    const keep = f.monthsText.filter(m => !add.some(a => a.ym === m.ym));
+    const fc = confirmed && bulk.kind === 'fc';
+    for (let ym = bulk.from; ym <= bulk.to; ym = addYm(ym, 1)) add.push({ ym, revenue: fmtAmt(parseAmt(bulk.revenue)), cost: fmtAmt(parseAmt(bulk.cost)), ...(fc ? { fc: true, prob: bulk.prob ?? 100 } : {}) });
+    const keep = f.monthsText.filter(m => !add.some(a => a.ym === m.ym && !!a.fc === !!(confirmed && m.fc)));
     set('monthsText', [...keep, ...add].sort((a, b) => a.ym.localeCompare(b.ym)));
     setBulk(null);
   };
   const save = async () => {
     setErr(''); setConflict(null);
     if (!f.name.trim()) { setErr('案件名を入れてください'); return; }
-    const dup = nums.map(m => m.ym).filter((ym, i, a) => a.indexOf(ym) !== i);
-    if (dup.length) { setErr(`同じ月が2つあります（${dup[0]}）`); return; }
+    const keys = nums.map(m => m.ym + (m.fc ? '（見込み）' : confirmed ? '（確定）' : ''));
+    const dup = keys.filter((k, i, a) => a.indexOf(k) !== i);
+    if (dup.length) { setErr(`同じ月が2つあります：${dup[0]}`); return; }
     setBusy(true);
     const body = { name: f.name, client: f.client, ownerId: f.ownerId || null, category: f.category, status: f.status, probability: normProb(f.status, f.probability), note: f.note, months: nums.filter(m => m.ym), rev: f.rev };
     try {
@@ -408,7 +429,7 @@ function ProjectDialog({ project, users, me, defaultCategory, onClose, onSaved, 
       )}
       <div className="section">
         <div className="section-label">月ごとの売上・原価（契約額・請求額など）
-          <span><button className="linkish" onClick={() => setBulk({ from: jstDate().slice(0, 7), to: addYm(jstDate().slice(0, 7), 2), revenue: '', cost: '' })}>期間でまとめて入れる</button>　<button className="linkish" onClick={addMonth}>＋ 1か月足す</button></span>
+          <span>{confirmed && f.monthsText.some(m => m.ym > thisYm) && <><button className="linkish" onClick={futureToFc} title={`${fmtYmJa(addYm(thisYm, 1))}以降を見込み、今月までを確定にします`}>来月以降を見込みに</button>　</>}<button className="linkish" onClick={() => setBulk({ from: jstDate().slice(0, 7), to: addYm(jstDate().slice(0, 7), 2), revenue: '', cost: '', kind: 'conf', prob: 100 })}>期間でまとめて入れる</button>　<button className="linkish" onClick={addMonth}>＋ 1か月足す</button></span>
         </div>
         {bulk && (
           <div className="bz-bulk">
@@ -416,18 +437,20 @@ function ProjectDialog({ project, users, me, defaultCategory, onClose, onSaved, 
             <input type="month" aria-label="終了月" value={bulk.to} onChange={e => setBulk(b => ({ ...b, to: e.target.value }))} />
             <input inputMode="numeric" aria-label="毎月の売上" placeholder="毎月の売上" value={bulk.revenue} onChange={e => setBulk(b => ({ ...b, revenue: e.target.value }))} />
             <input inputMode="numeric" aria-label="毎月の原価" placeholder="毎月の原価" value={bulk.cost} onChange={e => setBulk(b => ({ ...b, cost: e.target.value }))} />
+            {confirmed && <KindSelect value={bulk.kind === 'fc' ? { fc: true, prob: bulk.prob } : {}} onChange={v => setBulk(b => ({ ...b, kind: v.fc ? 'fc' : 'conf', prob: v.prob }))} />}
             <button className="btn" onClick={applyBulk}>入れる</button><button className="linkish" onClick={() => setBulk(null)}>やめる</button>
           </div>
         )}
         {f.monthsText.length === 0 && <div className="bz-muted">まだ月の行がありません。「＋ 1か月足す」から入れてください。</div>}
         {f.monthsText.length > 0 && (
-          <div className="bz-months">
-            <div className="bz-months-head"><span>月</span><span>売上（円）</span><span>原価（円）</span><span>粗利</span><span /></div>
+          <div className={'bz-months' + (confirmed ? ' with-kind' : '')}>
+            <div className="bz-months-head"><span>月</span>{confirmed && <span>確定／見込み</span>}<span>売上（円）</span><span>原価（円）</span><span>粗利</span><span /></div>
             {f.monthsText.map((m, i) => {
               const p = parseAmt(m.revenue) - parseAmt(m.cost);
               return (
-                <div className="bz-months-row" key={i}>
+                <div className={'bz-months-row' + (confirmed && m.fc ? ' fc' : '')} key={i}>
                   <input type="month" aria-label="月" value={m.ym} onChange={e => setMonth(i, 'ym', e.target.value)} />
+                  {confirmed && <KindSelect value={m} onChange={v => setF(x => ({ ...x, monthsText: x.monthsText.map((r, j) => (j === i ? { ...r, fc: !!v.fc, prob: v.prob } : r)) }))} />}
                   <input inputMode="numeric" aria-label="売上" value={m.revenue} onChange={e => setMonth(i, 'revenue', e.target.value)} onBlur={e => setMonth(i, 'revenue', fmtAmt(parseAmt(e.target.value)))} placeholder="0" />
                   <input inputMode="numeric" aria-label="原価" value={m.cost} onChange={e => setMonth(i, 'cost', e.target.value)} onBlur={e => setMonth(i, 'cost', fmtAmt(parseAmt(e.target.value)))} placeholder="0" />
                   <span className={'num' + (p < 0 ? ' minus' : '')}>{yen(p)}</span>
@@ -435,7 +458,13 @@ function ProjectDialog({ project, users, me, defaultCategory, onClose, onSaved, 
                 </div>
               );
             })}
-            <div className="bz-months-row total"><span>合計</span><span className="num">{yen(t.revenue)}</span><span className="num">{yen(t.cost)}</span><span className={'num' + (t.revenue - t.cost < 0 ? ' minus' : '')}><b>{yen(t.revenue - t.cost)}</b><small> {pct(t.revenue - t.cost, t.revenue)}</small></span><span /></div>
+            {fcCount > 0 && (
+              <div className="bz-months-row sub"><span>うち確定</span><span /><span className="num">{yen(tc.cr)}</span><span className="num">{yen(tc.cc)}</span><span className="num">{yen(tc.cr - tc.cc)}</span><span /></div>
+            )}
+            {fcCount > 0 && (
+              <div className="bz-months-row sub fc"><span>うち見込み</span><span /><span className="num">{yen(tc.fr)}</span><span className="num">{yen(tc.fc)}</span><span className="num">{yen(tc.fr - tc.fc)}</span><span /></div>
+            )}
+            <div className="bz-months-row total"><span>合計</span>{confirmed && <span />}<span className="num">{yen(t.revenue)}</span><span className="num">{yen(t.cost)}</span><span className={'num' + (t.revenue - t.cost < 0 ? ' minus' : '')}><b>{yen(t.revenue - t.cost)}</b><small> {pct(t.revenue - t.cost, t.revenue)}</small></span><span /></div>
           </div>
         )}
       </div>
@@ -445,6 +474,20 @@ function ProjectDialog({ project, users, me, defaultCategory, onClose, onSaved, 
     </Dialog>
   );
 }
+
+// 月の行の「確定／見込み（確度）」：1つの選択欄で選ぶ
+const PROBS = [100, 90, 80, 70, 60, 50, 40, 30, 20, 10];
+function KindSelect({ value, onChange }) {
+  const v = value && value.fc ? `fc:${value.prob ?? 100}` : 'conf';
+  return (
+    <select className={'bz-kind' + (v === 'conf' ? '' : ' fc')} aria-label="確定か見込みか" value={v}
+      onChange={e => { const x = e.target.value; onChange(x === 'conf' ? { fc: false } : { fc: true, prob: Number(x.slice(3)) }); }}>
+      <option value="conf">確定</option>
+      {PROBS.map(p => <option key={p} value={`fc:${p}`}>見込み {p}%</option>)}
+    </select>
+  );
+}
+const fmtYmJa = ym => `${ym.slice(0, 4)}年${+ym.slice(5)}月`;
 
 // ---------- 細かな原価・売上のメモ ----------
 const todayStr = () => jstDate();

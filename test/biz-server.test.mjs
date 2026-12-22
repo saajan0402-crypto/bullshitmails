@@ -379,6 +379,14 @@ await t('Claude 連携：OAuth（登録・接続コード・PKCE・入れ替え�
   res = await call('update_project', { project: '資金繰りテスト', months: [{ ym: ym2, revenue: 500000, cost: 100000 }, { ym, cost: 350000 }] });
   assert.ok(!res.isError, JSON.stringify(res));
   assert.deepEqual(res.structuredContent.months.map(m => [m.ym, m.revenue, m.cost]), [[ym, 1000000, 350000], [ym2, 500000, 100000]].sort());
+  // 先の月を見込み（確度50%）にする：確定の行を消して見込みの行を入れる
+  res = await call('update_project', { project: pid, months: [{ ym: ym2, remove: true }, { ym: ym2, forecast: true, probability: 50, revenue: 500000, cost: 100000 }] });
+  assert.ok(!res.isError, JSON.stringify(res));
+  assert.deepEqual(res.structuredContent.months.map(m => [m.ym, !!m.fc]), [[ym, false], [ym2, true]].sort());
+  assert.equal(res.structuredContent.totalAfter.forecastRevenue, 500000); assert.equal(res.structuredContent.totalAfter.forecastProfitWeighted, 200000);
+  const s2 = (await call('get_profit_summary', { from: ym2, to: ym2 })).structuredContent.monthly[0];
+  assert.ok(s2.leadRevenueWeighted >= 250000 && s2.leadProfitWeighted >= 200000, JSON.stringify(s2));
+  res = await call('update_project', { project: pid, months: [{ ym: ym2, forecast: true, remove: true }, { ym: ym2, revenue: 500000, cost: 100000 }] });
   res = await call('add_entries', { project: pid, entries: [{ date: today, item: 'スパイス発注', amount: 12000 }, { date: today, kind: 'revenue', item: '追加納品', amount: 50000 }] });
   assert.ok(!res.isError); assert.match(res.structuredContent.message, /2件/);
   res = await call('add_entries', { project: pid, entries: [{ date: 'きのう', item: 'x', amount: 1 }] }); assert.equal(res.isError, true);
@@ -413,6 +421,22 @@ await t('確度：進行中・受注・完了は100%、失注は0%（見込み�
   r = await api('PUT', '/api/projects/prob-test', { ...r.data.project, status: 'lost' }, B);
   assert.equal(r.data.project.probability, 0);
   await api('DELETE', '/api/projects/prob-test', null, A);
+});
+await t('進行中の案件でも月ごとに確定／見込みを分けられる（同じ月に1行ずつ）', async () => {
+  let r = await api('PUT', '/api/projects/fc-test', { name: '見込み分けテスト', category: '広告事業', status: 'active', months: [
+    { ym: '2026-12', revenue: 700000 }, { ym: '2027-01', revenue: 700000, fc: true, prob: 80 }, { ym: '2027-01', revenue: 100000 }] }, B);
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.deepEqual(r.data.project.months.map(m => [m.ym, m.revenue, !!m.fc, m.prob]), [['2026-12', 700000, false, undefined], ['2027-01', 100000, false, undefined], ['2027-01', 700000, true, 80]]);
+  // 同じ月の同じ種類が2つは断る
+  const bad = await api('PUT', '/api/projects/fc-test', { ...r.data.project, months: [...r.data.project.months, { ym: '2027-01', revenue: 1, fc: true }] }, B);
+  assert.equal(bad.status, 400); assert.match(bad.data.error, /見込み/);
+  // 見込みの案件にすると全部が見込みなので、月の印は外れる
+  const lead = await api('PUT', '/api/projects/fc-test', { ...r.data.project, status: 'lead', probability: 50 }, B);
+  assert.equal(lead.status, 200, JSON.stringify(lead.data));
+  assert.ok(lead.data.project.months.every(m => !m.fc));
+  assert.equal(lead.data.project.months.find(m => m.ym === '2027-01').revenue, 800000); // 確定10万＋見込み70万
+  r = await api('PUT', '/api/projects/fc-test', { ...lead.data.project, status: 'active', months: r.data.project.months }, B);
+  await api('DELETE', '/api/projects/fc-test', null, A);
 });
 await t('設定の保存・おかしな値は断る', async () => {
   const r = await api('PUT', '/api/admin/settings', { specialClause: true, legalHolidayDow: 6, holidays: [{ date: '2026-12-29', name: '年末休業' }] }, A);

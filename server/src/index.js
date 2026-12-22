@@ -254,6 +254,7 @@ async function addLeave(db, actor, userId, date, leave, requestId) {
 
 // ---------- 案件 ----------
 const STATUSES = ['lead', 'won', 'active', 'done', 'lost'];
+const CONFIRMED_ST = ['won', 'active', 'done'];
 function validProject(p) {
   const name = String(p.name || '').trim().slice(0, 120);
   if (!name) fail(400, '案件名を入れてください');
@@ -262,11 +263,32 @@ function validProject(p) {
   const months = (Array.isArray(p.months) ? p.months : []).slice(0, 240).map(m => {
     if (!YM.test(m.ym || '')) fail(400, '月の形が正しくありません');
     const num = v => { const n = Math.round(Number(v) || 0); if (Math.abs(n) > 1e12) fail(400, '金額が大きすぎます'); return n; };
-    return { ym: m.ym, revenue: num(m.revenue), cost: num(m.cost), note: String(m.note || '').slice(0, 100) };
+    const row = { ym: m.ym, revenue: num(m.revenue), cost: num(m.cost), note: String(m.note || '').slice(0, 100) };
+    // 確定の案件の中の「見込み」の月（見込みの案件では全部が見込みなので付けない）
+    if (m.fc && CONFIRMED_ST.includes(status)) { row.fc = true; row.prob = Math.max(0, Math.min(100, Math.round(Number(m.prob ?? 100)) || 0)); }
+    return row;
   });
+  // 見込み・失注の案件には月の確定／見込みの別がない。確定の案件から戻したとき、
+  // 同じ月の「確定」と「見込み」の行は1行に足し合わせる（それ以外の重複はエラーのまま）
+  if (!CONFIRMED_ST.includes(status)) {
+    const raw = Array.isArray(p.months) ? p.months.slice(0, 240) : [];
+    const splitYm = new Set(raw.filter(m => m && m.fc).map(m => m.ym));
+    const out = [], by = new Map();
+    for (const m of months) {
+      const x = splitYm.has(m.ym) ? by.get(m.ym) : null;
+      if (x) { x.revenue += m.revenue; x.cost += m.cost; x.note = [x.note, m.note].filter(Boolean).join(' / ').slice(0, 100); continue; }
+      if (splitYm.has(m.ym)) by.set(m.ym, m);
+      out.push(m);
+    }
+    months.splice(0, months.length, ...out);
+  }
   const seen = new Set();
-  for (const m of months) { if (seen.has(m.ym)) fail(400, `同じ月（${m.ym}）が2つあります`); seen.add(m.ym); }
-  months.sort((a, b) => a.ym.localeCompare(b.ym));
+  for (const m of months) {
+    const k = m.ym + (m.fc ? ':fc' : '');
+    if (seen.has(k)) fail(400, `同じ月（${m.ym}）の${m.fc ? '見込み' : '確定'}が2つあります`);
+    seen.add(k);
+  }
+  months.sort((a, b) => a.ym.localeCompare(b.ym) || (a.fc ? 1 : 0) - (b.fc ? 1 : 0));
   return {
     name, status, probability: prob, months,
     client: String(p.client || '').trim().slice(0, 120),

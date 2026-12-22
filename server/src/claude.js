@@ -285,7 +285,8 @@ async function rpc(msg, ctx) {
 
 const INSTRUCTIONS = `BullShitProjects は会社の案件管理（BullShitJobs の一部）です。
 - 案件ごとに「月ごとの売上・原価（計画や請求ベースの金額）」と「細かな原価・売上のメモ（日付つきの実費）」を持ち、月の損益はこの2つの合計です。金額は円（整数）。
-- 状態：lead=見込み / won=受注 / active=進行中 / done=完了 / lost=失注。確定＝受注・進行中・完了。見込みは確度（%）で加重して「着地見込み」に足します。失注は数えません。
+- 状態：lead=見込み / won=受注 / active=進行中 / done=完了 / lost=失注。失注は数えません。
+- 確定と見込み：見込みの案件は全部が見込み（案件の確度で加重）。受注・進行中・完了の案件は月ごとに「確定」か「見込み（forecast:true・確度 probability）」かを持てます（進行中の案件で、過去・今月は確定、先の月は見込み、など）。同じ月に確定と見込みを1行ずつ持つこともできます。見込みは確度で加重して「着地見込み」に足します。
 - 区分は 自社事業・広告事業・制作案件 のどれか。
 - 年度は会社の設定（決算期の始まりの月）に合わせます。get_profit_summary の fiscal_year は年度が始まる年です。
 - 書き込む前に、何をどの案件のどの月に入れるかをユーザーに確かめてください。案件は ID か名前で指定できます。書き込みはすべてユーザー本人の操作として記録に残ります。`;
@@ -328,7 +329,9 @@ const brief = (p, fyset) => {
   return {
     id: p.id, name: p.name, category: p.category || '', status: p.status, statusLabel: STATUS[p.status] || p.status, probability: p.probability,
     client: p.client || '', period: mm.length ? `${mm[0].ym}〜${mm[mm.length - 1].ym}` : '',
-    total: all, thisFiscalYear: fy, entryCount: (p.entries || []).length, updatedAt: p.updatedAt
+    total: { revenue: all.revenue, cost: all.cost, profit: all.profit, confirmedRevenue: all.confRev, forecastRevenue: all.fcRev },
+    thisFiscalYear: { revenue: fy.revenue, cost: fy.cost, profit: fy.profit, confirmedRevenue: fy.confRev, confirmedProfit: fy.confProfit, forecastRevenue: fy.fcRev, forecastProfitWeighted: Math.round(fy.fcWProfit) },
+    entryCount: (p.entries || []).length, updatedAt: p.updatedAt
   };
 };
 function periodMonths(args, settings) {
@@ -353,20 +356,27 @@ async function save(ctx, p, data, action) {
   await h.audit(db, me.id, null, null, action, { id: p.id, name: v.name });
   return v;
 }
+const pick = t => ({ revenue: t.revenue, cost: t.cost, profit: t.profit, confirmedRevenue: t.confRev, confirmedCost: t.confCost, confirmedProfit: t.confProfit, forecastRevenue: t.fcRev, forecastCost: t.fcCost, forecastProfitWeighted: Math.round(t.fcWProfit) });
+// 月の行は「月＋確定／見込み」で1つ（同じ月に確定と見込みを1行ずつ持てる）
 function mergeMonths(cur, upd, mode) {
-  const map = new Map(mode === 'replace' ? [] : (cur || []).map(m => [m.ym, m]));
-  for (const m of upd || []) {
-    if (!YM.test(m.ym || '')) fail(`月「${m.ym}」は YYYY-MM の形で入れてください`);
-    if (m.remove) { map.delete(m.ym); continue; }
-    const prev = map.get(m.ym) || {};
-    map.set(m.ym, {
-      ym: m.ym,
-      revenue: m.revenue !== undefined ? intAmt(m.revenue, m.ym + 'の売上') : (prev.revenue || 0),
-      cost: m.cost !== undefined ? intAmt(m.cost, m.ym + 'の原価') : (prev.cost || 0),
-      note: m.note !== undefined ? String(m.note).slice(0, 100) : (prev.note || '')
-    });
+  const key = m => m.ym + (m.fc ? ':fc' : '');
+  const map = new Map(mode === 'replace' ? [] : (cur || []).map(m => [key(m), m]));
+  for (const u of upd || []) {
+    if (!YM.test(u.ym || '')) fail(`月「${u.ym}」は YYYY-MM の形で入れてください`);
+    const fc = !!u.forecast;
+    const k = key({ ym: u.ym, fc });
+    if (u.remove) { map.delete(k); continue; }
+    const prev = map.get(k) || {};
+    const row = {
+      ym: u.ym,
+      revenue: u.revenue !== undefined ? intAmt(u.revenue, u.ym + 'の売上') : (prev.revenue || 0),
+      cost: u.cost !== undefined ? intAmt(u.cost, u.ym + 'の原価') : (prev.cost || 0),
+      note: u.note !== undefined ? String(u.note).slice(0, 100) : (prev.note || '')
+    };
+    if (fc) { row.fc = true; row.prob = u.probability !== undefined ? u.probability : (prev.prob ?? 100); }
+    map.set(k, row);
   }
-  return [...map.values()].sort((a, b) => a.ym.localeCompare(b.ym));
+  return [...map.values()].sort((a, b) => a.ym.localeCompare(b.ym) || (a.fc ? 1 : 0) - (b.fc ? 1 : 0));
 }
 
 const monthSchema = {
@@ -376,7 +386,9 @@ const monthSchema = {
     revenue: { type: 'integer', description: 'その月の売上（円）。省略すると今の値のまま' },
     cost: { type: 'integer', description: 'その月の原価（円）。省略すると今の値のまま' },
     note: { type: 'string', description: '月のメモ（100文字まで）' },
-    remove: { type: 'boolean', description: 'true でこの月を消す（update_project のみ）' }
+    forecast: { type: 'boolean', description: 'true＝見込みの行（受注・進行中・完了の案件で、まだ確定していない月）。省略・false＝確定の行。同じ月に確定と見込みを1行ずつ持てる。見込みの案件では無視（全部が見込み）' },
+    probability: { type: 'integer', minimum: 0, maximum: 100, description: '見込みの行の確度（%）。省略時は100' },
+    remove: { type: 'boolean', description: 'true でこの月の行を消す（forecast で確定／見込みのどちらの行か指定。update_project のみ）' }
   },
   required: ['ym']
 };
@@ -417,10 +429,11 @@ const TOOLS = [
         const t = totals(p.mm, set);
         if (!t.revenue && !t.cost) continue;
         const c = p.category || '（区分なし）';
-        const conf = CONFIRMED.has(p.status);
-        const b = (byCat[c] = byCat[c] || { confirmedRevenue: 0, confirmedCost: 0, confirmedProfit: 0, leadProfitWeighted: 0 });
-        if (conf) { b.confirmedRevenue += t.revenue; b.confirmedCost += t.cost; b.confirmedProfit += t.profit; } else b.leadProfitWeighted += Math.round(t.profit * p.probability / 100);
-        per.push({ id: p.id, name: p.name, category: p.category || '', status: STATUS[p.status], probability: p.probability, revenue: t.revenue, cost: t.cost, profit: t.profit, confirmed: conf });
+        const b = (byCat[c] = byCat[c] || { confirmedRevenue: 0, confirmedCost: 0, confirmedProfit: 0, leadRevenue: 0, leadProfitWeighted: 0 });
+        b.confirmedRevenue += t.confRev; b.confirmedCost += t.confCost; b.confirmedProfit += t.confProfit;
+        b.leadRevenue += t.fcRev; b.leadProfitWeighted += Math.round(t.fcWProfit);
+        per.push({ id: p.id, name: p.name, category: p.category || '', status: STATUS[p.status], probability: p.probability, revenue: t.revenue, cost: t.cost, profit: t.profit,
+          confirmedRevenue: t.confRev, confirmedProfit: t.confProfit, forecastRevenue: t.fcRev, forecastProfitWeighted: Math.round(t.fcWProfit) });
       }
       per.sort((a, b) => b.profit - a.profit);
       const totalsOut = {
@@ -428,7 +441,7 @@ const TOOLS = [
         leadRevenueWeighted: sum('leadRevenueWeighted'), forecastRevenue: sum('forecastRevenue'), forecastProfit: sum('forecastProfit')
       };
       totalsOut.confirmedMarginPct = totalsOut.confirmedRevenue ? Math.round(totalsOut.confirmedProfit / totalsOut.confirmedRevenue * 1000) / 10 : null;
-      return { period: label, category: args.category || 'すべて', currency: 'JPY', totals: totalsOut, monthly: rows, byCategory: byCat, projects: per.slice(0, 40), note: '確定＝受注・進行中・完了。見込みは売上×確度で加重。失注は除外。' };
+      return { period: label, category: args.category || 'すべて', currency: 'JPY', totals: totalsOut, monthly: rows, byCategory: byCat, projects: per.slice(0, 40), note: '確定＝受注・進行中・完了の案件の「確定」の月とメモ。見込み＝見込みの案件と、確定の案件で見込みにした月（売上×確度で加重）。失注は除外。' };
     }
   },
   {
@@ -470,8 +483,8 @@ const TOOLS = [
         client: p.client || '', note: p.note || '', updatedAt: p.updatedAt,
         plannedMonths: p.months || [],
         entries: (p.entries || []).slice(-300).map(e => ({ id: e.id, date: e.date, kind: e.kind, item: e.item, amount: e.amount })),
-        monthlyTotals: mm.map(m => ({ month: m.ym, revenue: m.revenue, cost: m.cost, profit: m.revenue - m.cost })),
-        total: totals(mm)
+        monthlyTotals: mm.map(m => ({ month: m.ym, revenue: m.revenue, cost: m.cost, profit: m.revenue - m.cost, confirmedRevenue: m.confRev, confirmedCost: m.confCost, forecastRevenue: m.fcRev, forecastCost: m.fcCost })),
+        total: pick(totals(mm))
       };
     }
   },
@@ -504,13 +517,13 @@ const TOOLS = [
       const id = h.uid(), now = h.nowIso();
       await h.run(db, 'INSERT INTO projects (id, data, rev, created_by, created_at, updated_by, updated_at) VALUES (?, ?, 1, ?, ?, ?, ?)', id, JSON.stringify(v), me.id, now, me.id, now);
       await h.audit(db, me.id, null, null, 'claude.project.create', { id, name: v.name });
-      return { ok: true, message: `「${v.name}」を作りました`, project: { id, ...v, total: totals(v.months) } };
+      return { ok: true, message: `「${v.name}」を作りました`, project: { id, ...v, total: pick(totals(projMonths(v))) } };
     }
   },
   {
     name: 'update_project',
     title: '案件を更新する',
-    description: '案件の情報や月ごとの売上・原価を書き換えます。months は既定で「指定した月だけ上書き（merge）」し、ほかの月はそのまま。months_mode を replace にすると月の一覧をまるごと置き換えます。月を消すには {ym, remove:true}。',
+    description: '案件の情報や月ごとの売上・原価を書き換えます。months は既定で「指定した月（確定／見込みの別ごと）だけ上書き（merge）」し、ほかはそのまま。months_mode を replace にすると月の一覧をまるごと置き換えます。行を消すには {ym, forecast, remove:true}。確定の行を見込みに変えるときは、確定の行を remove して見込みの行を入れてください。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -528,9 +541,9 @@ const TOOLS = [
       const next = { ...p };
       for (const k of ['name', 'category', 'status', 'probability', 'client', 'note']) if (args[k] !== undefined) next[k] = args[k];
       if (args.months) next.months = mergeMonths(p.months, args.months, args.months_mode === 'replace' ? 'replace' : 'merge');
-      const before = totals(projMonths(p));
+      const before = pick(totals(projMonths(p)));
       const v = await save(ctx, p, next, 'claude.project.update');
-      const after = totals(projMonths({ ...v, entries: p.entries }));
+      const after = pick(totals(projMonths({ ...v, entries: p.entries })));
       return { ok: true, message: `「${v.name}」を更新しました`, id: p.id, months: v.months, totalBefore: before, totalAfter: after };
     }
   },

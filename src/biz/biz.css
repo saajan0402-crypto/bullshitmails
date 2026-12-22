@@ -368,3 +368,28 @@ html.mobile .bz-dialog .grid2 { grid-template-columns: 1fr; }
 .cc-row small { color: var(--text-2); font-size: 12px; }
 .bz-matrix .bz-mx-cat { white-space: nowrap; width: 1%; }
 .bz-matrix td.bz-mx-cat .bz-cat-chip { margin-left: 0; }
+
+/* 案件の月：確定／見込み */
+.bz-months.with-kind .bz-months-head, .bz-months.with-kind .bz-months-row { grid-template-columns: 150px 118px minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) 40px; }
+.bz-kind { border: 1px solid var(--line); border-radius: 10px; padding: 9px 8px; background: var(--surface); color: var(--text); font-size: 13px; min-width: 0; }
+.bz-kind.fc { border-style: dashed; border-color: #C99A00; color: #9A7400; background: color-mix(in srgb, #FFE13D 10%, var(--surface)); font-weight: 600; }
+.bz-months-row.fc input { border-style: dashed; }
+.bz-months-row.sub { font-size: 12px; color: var(--muted); }
+.bz-months-row.sub.fc { color: #9A7400; }
+.bz-bulk .bz-kind { width: auto; }
+.bz-m .bz-months.with-kind .bz-months-head, .bz-m .bz-months.with-kind .bz-months-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 26px; grid-template-areas: "ym kind del" "rev cost del"; gap: 5px 6px; }
+.bz-m .bz-months.with-kind .bz-months-head > :nth-child(1), .bz-m .bz-months.with-kind .bz-months-row > :nth-child(1) { grid-area: ym; }
+.bz-m .bz-months.with-kind .bz-months-head > :nth-child(2), .bz-m .bz-months.with-kind .bz-months-row > :nth-child(2) { grid-area: kind; }
+.bz-m .bz-months.with-kind .bz-months-head > :nth-child(3), .bz-m .bz-months.with-kind .bz-months-row > :nth-child(3) { grid-area: rev; display: block; }
+.bz-m .bz-months.with-kind .bz-months-head > :nth-child(4), .bz-m .bz-months.with-kind .bz-months-row > :nth-child(4) { grid-area: cost; display: block; }
+.bz-m .bz-months.with-kind .bz-months-head > :nth-child(5), .bz-m .bz-months.with-kind .bz-months-row > :nth-child(5) { display: none; }
+.bz-m .bz-months.with-kind .bz-months-head > :nth-child(6), .bz-m .bz-months.with-kind .bz-months-row > :nth-child(6) { grid-area: del; }
+.bz-m .bz-months.with-kind .bz-months-row:not(.total):not(.sub) { padding-bottom: 7px; border-bottom: 1px solid var(--line); }
+.bz-m .bz-months.with-kind .bz-months-row.total, .bz-m .bz-months.with-kind .bz-months-row.sub { grid-template-columns: 72px minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "ym rev cost"; }
+.bz-m .bz-months.with-kind .bz-months-row.total > :nth-child(2), .bz-m .bz-months.with-kind .bz-months-row.sub > :nth-child(2),
+.bz-m .bz-months.with-kind .bz-months-row.total > :nth-child(6), .bz-m .bz-months.with-kind .bz-months-row.sub > :nth-child(6) { display: none; }
+.bz-m .bz-kind { padding: 8px 2px; font-size: 12px; }
+/* 案件×月：見込みのセル */
+.bz-matrix td.bz-cell-fc { color: #9A7400; background: repeating-linear-gradient(135deg, transparent 0 6px, color-mix(in srgb, #FFE13D 9%, transparent) 6px 12px); }
+.bz-matrix td.bz-cell-mix { background: color-mix(in srgb, #FFE13D 6%, transparent); }
+.bz-fc-mark { display: block; font-style: normal; font-size: 9.5px; font-weight: 700; color: #9A7400; letter-spacing: .02em; }
