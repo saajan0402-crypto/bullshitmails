@@ -4,6 +4,8 @@ buildscript {
     
     repositories {
         google()
+        // Maven Central の Google ミラー（本家がたまに落ちてビルドが止まるので先に見る）
+        maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
         mavenCentral()
     }
     dependencies {
@@ -20,6 +22,8 @@ apply from: "variables.gradle"
 allprojects {
     repositories {
         google()
+        // Maven Central の Google ミラー（本家がたまに落ちてビルドが止まるので先に見る）
+        maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
         mavenCentral()
     }
 }
