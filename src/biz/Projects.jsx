@@ -340,14 +340,7 @@ function ProjectDialog({ project, users, me, defaultCategory, onClose, onSaved, 
   const set = (k, v) => setF(x => ({ ...x, [k]: v }));
   const setMonth = (i, k, v) => setF(x => ({ ...x, monthsText: x.monthsText.map((m, j) => (j === i ? { ...m, [k]: v } : m)) }));
   const confirmed = CONFIRMED.has(f.status); // 確定の案件だけ、月ごとに「確定／見込み」を選べる
-  const nums = (() => {
-    const rows = f.monthsText.map(m => ({ ym: m.ym, revenue: parseAmt(m.revenue), cost: parseAmt(m.cost), ...(confirmed && m.fc ? { fc: true, prob: m.prob ?? 100 } : {}) }));
-    if (confirmed) return rows;
-    // 見込み・失注に戻したとき：同じ月の確定・見込みの行は1行に足し合わせる
-    const split = new Set(f.monthsText.filter(m => m.fc).map(m => m.ym)), by = new Map(), out = [];
-    for (const r of rows) { const x = split.has(r.ym) && by.get(r.ym); if (x) { x.revenue += r.revenue; x.cost += r.cost; continue; } if (split.has(r.ym)) by.set(r.ym, r); out.push(r); }
-    return out;
-  })();
+  const nums = f.monthsText.map(m => ({ ym: m.ym, note: (m.note || '').trim(), revenue: parseAmt(m.revenue), cost: parseAmt(m.cost), ...(confirmed && m.fc ? { fc: true, prob: m.prob ?? 100 } : {}) }));
   const fcCount = confirmed ? nums.filter(m => m.fc).length : 0;
   const tc = nums.reduce((a, m) => (m.fc ? { ...a, fr: a.fr + m.revenue, fc: a.fc + m.cost } : { ...a, cr: a.cr + m.revenue, cc: a.cc + m.cost }), { cr: 0, cc: 0, fr: 0, fc: 0 });
   const thisYm = jstDate().slice(0, 7);
@@ -356,23 +349,23 @@ function ProjectDialog({ project, users, me, defaultCategory, onClose, onSaved, 
   const addMonth = () => {
     const last = f.monthsText.map(m => m.ym).sort().pop();
     const ym = last ? addYm(last, 1) : jstDate().slice(0, 7);
-    set('monthsText', [...f.monthsText, { ym, revenue: '', cost: '', ...(confirmed && ym > thisYm ? { fc: true, prob: 100 } : {}) }]);
+    set('monthsText', [...f.monthsText, { ym, note: '', revenue: '', cost: '', ...(confirmed && ym > thisYm ? { fc: true, prob: 100 } : {}) }]);
   };
   const applyBulk = () => {
     if (!bulk.from || !bulk.to || bulk.to < bulk.from) return;
     const add = [];
     const fc = confirmed && bulk.kind === 'fc';
-    for (let ym = bulk.from; ym <= bulk.to; ym = addYm(ym, 1)) add.push({ ym, revenue: fmtAmt(parseAmt(bulk.revenue)), cost: fmtAmt(parseAmt(bulk.cost)), ...(fc ? { fc: true, prob: bulk.prob ?? 100 } : {}) });
-    const keep = f.monthsText.filter(m => !add.some(a => a.ym === m.ym && !!a.fc === !!(confirmed && m.fc)));
+    const note = (bulk.note || '').trim();
+    for (let ym = bulk.from; ym <= bulk.to; ym = addYm(ym, 1)) add.push({ ym, note, revenue: fmtAmt(parseAmt(bulk.revenue)), cost: fmtAmt(parseAmt(bulk.cost)), ...(fc ? { fc: true, prob: bulk.prob ?? 100 } : {}) });
+    // 同じ月・同じ種類・同じ項目の行だけ置き換える（ほかの項目の行は残す）
+    const same = (a, m) => a.ym === m.ym && !!a.fc === !!(confirmed && m.fc) && a.note === (m.note || '').trim();
+    const keep = f.monthsText.filter(m => !add.some(a => same(a, m)));
     set('monthsText', [...keep, ...add].sort((a, b) => a.ym.localeCompare(b.ym)));
     setBulk(null);
   };
   const save = async () => {
     setErr(''); setConflict(null);
     if (!f.name.trim()) { setErr('案件名を入れてください'); return; }
-    const keys = nums.map(m => m.ym + (m.fc ? '（見込み）' : confirmed ? '（確定）' : ''));
-    const dup = keys.filter((k, i, a) => a.indexOf(k) !== i);
-    if (dup.length) { setErr(`同じ月が2つあります：${dup[0]}`); return; }
     setBusy(true);
     const body = { name: f.name, client: f.client, ownerId: f.ownerId || null, category: f.category, status: f.status, probability: normProb(f.status, f.probability), note: f.note, months: nums.filter(m => m.ym), rev: f.rev };
     try {
@@ -428,43 +421,50 @@ function ProjectDialog({ project, users, me, defaultCategory, onClose, onSaved, 
           <span className="hint">月別の集計では「売上 × 確度」で見込みを足します。</span></div>
       )}
       <div className="section">
-        <div className="section-label">月ごとの売上・原価（契約額・請求額など）
-          <span>{confirmed && f.monthsText.some(m => m.ym > thisYm) && <><button className="linkish" onClick={futureToFc} title={`${fmtYmJa(addYm(thisYm, 1))}以降を見込み、今月までを確定にします`}>来月以降を見込みに</button>　</>}<button className="linkish" onClick={() => setBulk({ from: jstDate().slice(0, 7), to: addYm(jstDate().slice(0, 7), 2), revenue: '', cost: '', kind: 'conf', prob: 100 })}>期間でまとめて入れる</button>　<button className="linkish" onClick={addMonth}>＋ 1か月足す</button></span>
+        <div className="section-label">月ごとの売上・原価（契約額・請求額など。同じ月に項目ごとに何行でも）
+          <span>{confirmed && f.monthsText.some(m => m.ym > thisYm) && <><button className="linkish" onClick={futureToFc} title={`${fmtYmJa(addYm(thisYm, 1))}以降を見込み、今月までを確定にします`}>来月以降を見込みに</button>　</>}<button className="linkish" onClick={() => setBulk({ from: jstDate().slice(0, 7), to: addYm(jstDate().slice(0, 7), 2), note: '', revenue: '', cost: '', kind: 'conf', prob: 100 })}>期間でまとめて入れる</button>　<button className="linkish" onClick={addMonth}>＋ 行を足す</button></span>
         </div>
         {bulk && (
           <div className="bz-bulk">
             <input type="month" aria-label="開始月" value={bulk.from} onChange={e => setBulk(b => ({ ...b, from: e.target.value }))} /><span>〜</span>
             <input type="month" aria-label="終了月" value={bulk.to} onChange={e => setBulk(b => ({ ...b, to: e.target.value }))} />
+            <input aria-label="項目" placeholder="項目（例：稼働費）" maxLength={40} value={bulk.note} onChange={e => setBulk(b => ({ ...b, note: e.target.value }))} />
             <input inputMode="numeric" aria-label="毎月の売上" placeholder="毎月の売上" value={bulk.revenue} onChange={e => setBulk(b => ({ ...b, revenue: e.target.value }))} />
             <input inputMode="numeric" aria-label="毎月の原価" placeholder="毎月の原価" value={bulk.cost} onChange={e => setBulk(b => ({ ...b, cost: e.target.value }))} />
             {confirmed && <KindSelect value={bulk.kind === 'fc' ? { fc: true, prob: bulk.prob } : {}} onChange={v => setBulk(b => ({ ...b, kind: v.fc ? 'fc' : 'conf', prob: v.prob }))} />}
             <button className="btn" onClick={applyBulk}>入れる</button><button className="linkish" onClick={() => setBulk(null)}>やめる</button>
           </div>
         )}
-        {f.monthsText.length === 0 && <div className="bz-muted">まだ月の行がありません。「＋ 1か月足す」から入れてください。</div>}
+        {f.monthsText.length === 0 && <div className="bz-muted">まだ月の行がありません。「＋ 行を足す」から入れてください。同じ月に、稼働費・広告費など項目ごとに何行でも入れられます。</div>}
         {f.monthsText.length > 0 && (
-          <div className={'bz-months' + (confirmed ? ' with-kind' : '')}>
-            <div className="bz-months-head"><span>月</span>{confirmed && <span>確定／見込み</span>}<span>売上（円）</span><span>原価（円）</span><span>粗利</span><span /></div>
+          <div className="bz-months v2">
+            <div className="bz-months-head"><span>月</span><span>確定／見込み</span><span>項目</span><span>売上（円）</span><span>原価（円）</span><span>粗利</span><span /></div>
             {f.monthsText.map((m, i) => {
               const p = parseAmt(m.revenue) - parseAmt(m.cost);
               return (
                 <div className={'bz-months-row' + (confirmed && m.fc ? ' fc' : '')} key={i}>
                   <input type="month" aria-label="月" value={m.ym} onChange={e => setMonth(i, 'ym', e.target.value)} />
-                  {confirmed && <KindSelect value={m} onChange={v => setF(x => ({ ...x, monthsText: x.monthsText.map((r, j) => (j === i ? { ...r, fc: !!v.fc, prob: v.prob } : r)) }))} />}
-                  <input inputMode="numeric" aria-label="売上" value={m.revenue} onChange={e => setMonth(i, 'revenue', e.target.value)} onBlur={e => setMonth(i, 'revenue', fmtAmt(parseAmt(e.target.value)))} placeholder="0" />
-                  <input inputMode="numeric" aria-label="原価" value={m.cost} onChange={e => setMonth(i, 'cost', e.target.value)} onBlur={e => setMonth(i, 'cost', fmtAmt(parseAmt(e.target.value)))} placeholder="0" />
+                  {confirmed
+                    ? <KindSelect value={m} onChange={v => setF(x => ({ ...x, monthsText: x.monthsText.map((r, j) => (j === i ? { ...r, fc: !!v.fc, prob: v.prob } : r)) }))} />
+                    : <span className="bz-kind-static" title="見込みの案件は、全部の月が案件の確度で見込みになります">{f.status === 'lost' ? '失注' : `見込み ${f.probability}%`}</span>}
+                  <input aria-label="項目" className="bz-item" maxLength={40} value={m.note || ''} onChange={e => setMonth(i, 'note', e.target.value)} placeholder="項目（任意）" />
+                  <input inputMode="numeric" aria-label="売上" value={m.revenue} onChange={e => setMonth(i, 'revenue', e.target.value)} onBlur={e => setMonth(i, 'revenue', fmtAmt(parseAmt(e.target.value)))} placeholder="売上 0" />
+                  <input inputMode="numeric" aria-label="原価" value={m.cost} onChange={e => setMonth(i, 'cost', e.target.value)} onBlur={e => setMonth(i, 'cost', fmtAmt(parseAmt(e.target.value)))} placeholder="原価 0" />
                   <span className={'num' + (p < 0 ? ' minus' : '')}>{yen(p)}</span>
-                  <button className="m-icon-btn sm" aria-label="この月を消す" onClick={() => set('monthsText', f.monthsText.filter((_, j) => j !== i))}>×</button>
+                  <span className="bz-row-btns">
+                    <button className="m-icon-btn sm" aria-label="同じ月に行を足す" title="同じ月に別の項目の行を足す" onClick={() => set('monthsText', [...f.monthsText.slice(0, i + 1), { ym: m.ym, note: '', revenue: '', cost: '', ...(m.fc ? { fc: true, prob: m.prob ?? 100 } : {}) }, ...f.monthsText.slice(i + 1)])}>＋</button>
+                    <button className="m-icon-btn sm" aria-label="この行を消す" title="この行を消す" onClick={() => set('monthsText', f.monthsText.filter((_, j) => j !== i))}>×</button>
+                  </span>
                 </div>
               );
             })}
             {fcCount > 0 && (
-              <div className="bz-months-row sub"><span>うち確定</span><span /><span className="num">{yen(tc.cr)}</span><span className="num">{yen(tc.cc)}</span><span className="num">{yen(tc.cr - tc.cc)}</span><span /></div>
+              <div className="bz-months-row sub"><span>うち確定</span><span /><span /><span className="num">{yen(tc.cr)}</span><span className="num">{yen(tc.cc)}</span><span className="num">{yen(tc.cr - tc.cc)}</span><span /></div>
             )}
             {fcCount > 0 && (
-              <div className="bz-months-row sub fc"><span>うち見込み</span><span /><span className="num">{yen(tc.fr)}</span><span className="num">{yen(tc.fc)}</span><span className="num">{yen(tc.fr - tc.fc)}</span><span /></div>
+              <div className="bz-months-row sub fc"><span>うち見込み</span><span /><span /><span className="num">{yen(tc.fr)}</span><span className="num">{yen(tc.fc)}</span><span className="num">{yen(tc.fr - tc.fc)}</span><span /></div>
             )}
-            <div className="bz-months-row total"><span>合計</span>{confirmed && <span />}<span className="num">{yen(t.revenue)}</span><span className="num">{yen(t.cost)}</span><span className={'num' + (t.revenue - t.cost < 0 ? ' minus' : '')}><b>{yen(t.revenue - t.cost)}</b><small> {pct(t.revenue - t.cost, t.revenue)}</small></span><span /></div>
+            <div className="bz-months-row total"><span>合計</span><span /><span /><span className="num">{yen(t.revenue)}</span><span className="num">{yen(t.cost)}</span><span className={'num' + (t.revenue - t.cost < 0 ? ' minus' : '')}><b>{yen(t.revenue - t.cost)}</b><small> {pct(t.revenue - t.cost, t.revenue)}</small></span><span /></div>
           </div>
         )}
       </div>

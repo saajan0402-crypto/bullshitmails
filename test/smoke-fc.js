@@ -24,12 +24,25 @@ module.exports = async (win, app) => {
     // 2つ目の見込みの行を80%に
     await js(`const s = [...document.querySelectorAll('.bz-months-row .bz-kind.fc')][1]; const set = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set; set.call(s, 'fc:80'); s.dispatchEvent(new Event('change', { bubbles: true }))`);
     await sleep(300);
+    // 1月の行に項目「稼働費」、その下に「＋」で同じ月の「広告費」行
+    const setVal = (sel, idx, v) => js(`const el = document.querySelectorAll(${JSON.stringify(sel)})[${idx}]; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, ${JSON.stringify(v)}); el.dispatchEvent(new Event('input', { bubbles: true }))`);
+    await setVal('.bz-months-row .bz-item', 9, '稼働費');
+    await js(`document.querySelectorAll('.bz-months-row [aria-label="同じ月に行を足す"]')[9].click()`); await sleep(300);
+    await setVal('.bz-months-row .bz-item', 10, '広告費');
+    await setVal('.bz-months-row input[aria-label="売上"]', 10, '590000');
+    await setVal('.bz-months-row input[aria-label="原価"]', 10, '500000');
+    await js(`const s = document.querySelectorAll('.bz-months-row .bz-kind')[10]; Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, 'conf'); s.dispatchEvent(new Event('change', { bubbles: true }))`);
+    await sleep(300);
+    log('rows: ' + await val(`[...document.querySelectorAll('.bz-months-row:not(.sub):not(.total)')].map(r => r.querySelector('input[type=month]').value + ':' + r.querySelector('.bz-item').value + ':' + (r.querySelector('.bz-kind') || {}).value).slice(8).join(' | ')`));
     log('kinds: ' + await val(`[...document.querySelectorAll('.bz-months-row .bz-kind')].map(s => s.value).join(',')`));
     log('sub: ' + await val(`[...document.querySelectorAll('.bz-months-row.sub')].map(r => r.textContent).join(' | ')`));
-    await js(`document.querySelector('.dialog .bz-months').scrollIntoView({ block: 'start' })`); await sleep(300);
+    await js(`document.querySelectorAll('.bz-months-row')[9].scrollIntoView({ block: 'start' })`); await sleep(300);
     await shot('01-dialog');
     await clickText('.dialog button', '保存'); await sleep(2000);
     log('after save err: ' + await val(`(document.querySelector('.dialog .err') || {}).textContent || 'none'`));
+    await clickText('.bz-table tr, .bz-pcard', 'B社 保守運用'); await sleep(1000);
+    log('reopened rows: ' + await val(`[...document.querySelectorAll('.bz-months-row:not(.sub):not(.total)')].map(r => r.querySelector('input[type=month]').value + ':' + r.querySelector('.bz-item').value).slice(9).join(' | ')`));
+    await clickText('.dialog button', 'やめる'); await sleep(500);
     await clickText('[role=tablist] button', '案件×月'); await sleep(1200);
     await shot('02-matrix');
     await clickText('[role=tablist] button', '月別の売上'); await sleep(1200);

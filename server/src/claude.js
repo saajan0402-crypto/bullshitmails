@@ -286,7 +286,8 @@ async function rpc(msg, ctx) {
 const INSTRUCTIONS = `BullShitProjects は会社の案件管理（BullShitJobs の一部）です。
 - 案件ごとに「月ごとの売上・原価（計画や請求ベースの金額）」と「細かな原価・売上のメモ（日付つきの実費）」を持ち、月の損益はこの2つの合計です。金額は円（整数）。
 - 状態：lead=見込み / won=受注 / active=進行中 / done=完了 / lost=失注。失注は数えません。
-- 確定と見込み：見込みの案件は全部が見込み（案件の確度で加重）。受注・進行中・完了の案件は月ごとに「確定」か「見込み（forecast:true・確度 probability）」かを持てます（進行中の案件で、過去・今月は確定、先の月は見込み、など）。同じ月に確定と見込みを1行ずつ持つこともできます。見込みは確度で加重して「着地見込み」に足します。
+- 確定と見込み：見込みの案件は全部が見込み（案件の確度で加重）。受注・進行中・完了の案件は月ごとに「確定」か「見込み（forecast:true・確度 probability）」かを持てます（進行中の案件で、過去・今月は確定、先の月は見込み、など）。見込みは確度で加重して「着地見込み」に足します。
+- 同じ月に何行でも持てます。行は「項目」（note。例：稼働費・広告費）で分けます。月の金額はその月の全部の行の合計です。update_project の merge では「月＋確定／見込み＋項目」が同じ行を上書きします。
 - 区分は 自社事業・広告事業・制作案件 のどれか。
 - 年度は会社の設定（決算期の始まりの月）に合わせます。get_profit_summary の fiscal_year は年度が始まる年です。
 - 書き込む前に、何をどの案件のどの月に入れるかをユーザーに確かめてください。案件は ID か名前で指定できます。書き込みはすべてユーザー本人の操作として記録に残ります。`;
@@ -357,21 +358,21 @@ async function save(ctx, p, data, action) {
   return v;
 }
 const pick = t => ({ revenue: t.revenue, cost: t.cost, profit: t.profit, confirmedRevenue: t.confRev, confirmedCost: t.confCost, confirmedProfit: t.confProfit, forecastRevenue: t.fcRev, forecastCost: t.fcCost, forecastProfitWeighted: Math.round(t.fcWProfit) });
-// 月の行は「月＋確定／見込み」で1つ（同じ月に確定と見込みを1行ずつ持てる）
+// 月の行は「月＋確定／見込み＋項目（note）」で1つ。同じ月に項目ごとに何行でも持てる
 function mergeMonths(cur, upd, mode) {
-  const key = m => m.ym + (m.fc ? ':fc' : '');
+  const key = m => m.ym + (m.fc ? ':fc' : '') + ':' + String(m.note || '').trim();
   const map = new Map(mode === 'replace' ? [] : (cur || []).map(m => [key(m), m]));
   for (const u of upd || []) {
     if (!YM.test(u.ym || '')) fail(`月「${u.ym}」は YYYY-MM の形で入れてください`);
     const fc = !!u.forecast;
-    const k = key({ ym: u.ym, fc });
+    const k = key({ ym: u.ym, fc, note: u.note });
     if (u.remove) { map.delete(k); continue; }
     const prev = map.get(k) || {};
     const row = {
       ym: u.ym,
       revenue: u.revenue !== undefined ? intAmt(u.revenue, u.ym + 'の売上') : (prev.revenue || 0),
       cost: u.cost !== undefined ? intAmt(u.cost, u.ym + 'の原価') : (prev.cost || 0),
-      note: u.note !== undefined ? String(u.note).slice(0, 100) : (prev.note || '')
+      note: String(u.note || '').trim().slice(0, 100)
     };
     if (fc) { row.fc = true; row.prob = u.probability !== undefined ? u.probability : (prev.prob ?? 100); }
     map.set(k, row);
@@ -385,10 +386,10 @@ const monthSchema = {
     ym: { type: 'string', pattern: '^\\d{4}-\\d{2}$', description: '月（YYYY-MM）' },
     revenue: { type: 'integer', description: 'その月の売上（円）。省略すると今の値のまま' },
     cost: { type: 'integer', description: 'その月の原価（円）。省略すると今の値のまま' },
-    note: { type: 'string', description: '月のメモ（100文字まで）' },
+    note: { type: 'string', description: '項目（例：稼働費・広告費。100文字まで）。同じ月に項目ごとに別の行を持てる。merge では月＋確定／見込み＋項目が同じ行を上書き' },
     forecast: { type: 'boolean', description: 'true＝見込みの行（受注・進行中・完了の案件で、まだ確定していない月）。省略・false＝確定の行。同じ月に確定と見込みを1行ずつ持てる。見込みの案件では無視（全部が見込み）' },
     probability: { type: 'integer', minimum: 0, maximum: 100, description: '見込みの行の確度（%）。省略時は100' },
-    remove: { type: 'boolean', description: 'true でこの月の行を消す（forecast で確定／見込みのどちらの行か指定。update_project のみ）' }
+    remove: { type: 'boolean', description: 'true でこの行を消す（ym・forecast・note が同じ行。update_project のみ）' }
   },
   required: ['ym']
 };
@@ -523,7 +524,7 @@ const TOOLS = [
   {
     name: 'update_project',
     title: '案件を更新する',
-    description: '案件の情報や月ごとの売上・原価を書き換えます。months は既定で「指定した月（確定／見込みの別ごと）だけ上書き（merge）」し、ほかはそのまま。months_mode を replace にすると月の一覧をまるごと置き換えます。行を消すには {ym, forecast, remove:true}。確定の行を見込みに変えるときは、確定の行を remove して見込みの行を入れてください。',
+    description: '案件の情報や月ごとの売上・原価を書き換えます。months は既定で「月＋確定／見込み＋項目（note）が同じ行だけ上書き、なければ足す（merge）」し、ほかはそのまま。months_mode を replace にすると月の一覧をまるごと置き換えます。行を消すには {ym, forecast, note, remove:true}。確定の行を見込みに変えるときは、確定の行を remove して見込みの行を入れてください。',
     inputSchema: {
       type: 'object',
       properties: {
